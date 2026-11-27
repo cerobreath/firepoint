@@ -38,6 +38,7 @@ class EdgeConfig:
     verify_s: float = 3.0
     cooling_frac: float = 0.10
     static_px: float = 15.0
+    settle_s: float = 2.0
     min_alert_z: float = 5.0
     ignore_zones: tuple = ()
     detector: DetectorParams = field(default_factory=DetectorParams)
@@ -72,6 +73,7 @@ def load(path: Path) -> EdgeConfig:
         "cooling_frac",
         "static_px",
         "min_alert_z",
+        "settle_s",
         "ignore_zones",
         "site",
         "detector",
@@ -97,6 +99,7 @@ def load(path: Path) -> EdgeConfig:
         cooling_frac=float(raw.get("cooling_frac", 0.10)),
         static_px=float(raw.get("static_px", 15.0)),
         min_alert_z=float(raw.get("min_alert_z", 5.0)),
+        settle_s=float(raw.get("settle_s", 2.0)),
         ignore_zones=tuple(tuple(int(v) for v in z) for z in raw.get("ignore_zones", [])),
         detector=_mk(DetectorParams, raw.get("detector"), "detector"),
         tracker=_mk(TrackerParams, raw.get("tracker"), "tracker"),

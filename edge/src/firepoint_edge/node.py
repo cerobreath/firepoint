@@ -88,7 +88,7 @@ def make_evidence(tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_ut
     )
 
 
-def annotate(frame: np.ndarray, tracks: list[Track], fps: float, lat_ms: float, link: str) -> np.ndarray:
+def annotate(frame: np.ndarray, tracks: list[Track], fps: float, lat_ms: float, link: str, banner: str | None = None) -> np.ndarray:
     img = cv2.applyColorMap(frame, cv2.COLORMAP_INFERNO) if frame.ndim == 2 else frame.copy()
     for tr in tracks:
         x, y, w, h = tr.bbox
@@ -98,6 +98,9 @@ def annotate(frame: np.ndarray, tracks: list[Track], fps: float, lat_ms: float, 
     cv2.putText(
         img, f"{fps:4.1f} fps  {lat_ms:5.1f} ms  link:{link}  RELATIVE, not degC", (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA
     )
+    if banner:
+        cv2.rectangle(img, (0, img.shape[0] // 2 - 22), (img.shape[1], img.shape[0] // 2 + 12), (0, 0, 0), -1)
+        cv2.putText(img, banner, (12, img.shape[0] // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 220, 255), 2, cv2.LINE_AA)
     return img
 
 
@@ -160,6 +163,8 @@ class EdgeNode:
         self.suppressed_weak = 0
         self.dropped_transient = 0
         self.pending: dict[int, Track] = {}
+        self.settle_until = 0.0
+        self.camera_moves = 0
 
     def run(self) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -196,6 +201,18 @@ class EdgeNode:
         t0 = time.perf_counter()
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
         res = self.det.process(gray)
+        if res.camera_shift > self.cfg.detector.cam_shift_px:
+            if t_mono >= self.settle_until:
+                self.camera_moves += 1
+                log.info("camera moved (%.1f px): alerts paused, scene model reset", res.camera_shift)
+            self.settle_until = t_mono + self.cfg.settle_s
+        if t_mono < self.settle_until:
+            self.det.reset_background()
+            self.trk = Tracker(self.cfg.tracker)
+            self.pending.clear()
+            self.regions.clear()
+            self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
+            return []
         blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
         confirmed, _ended = self.trk.update(blobs, t_mono)
         for tr in self.trk.tracks.values():
@@ -228,15 +245,18 @@ class EdgeNode:
                 log.info("residual heat suppressed track=%d trend=%.2f", tr.track_id, trend)
                 continue
             out += self._alert(tr, gray, t_utc, t_mono, f"static-stable({trend:+.2f})" if trend is not None else "static")
+        self._finish(gray, t0, keep_preview, None)
+        return out
+
+    def _finish(self, gray: np.ndarray, t0: float, keep_preview: bool, banner: str | None) -> None:
         self.lat.append((time.perf_counter() - t0) * 1000)
         self.processed += 1
         if keep_preview:
-            img = annotate(gray, list(self.trk.tracks.values()), self.fps, self.lat[-1], self._link())
+            img = annotate(gray, list(self.trk.tracks.values()), self.fps, self.lat[-1], self._link(), banner)
             ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if ok:
                 with self._plock:
                     self._preview = jpg.tobytes()
-        return out
 
     def _alert(self, tr: Track, gray: np.ndarray, t_utc: datetime, t_mono: float, verified: str) -> list[Evidence]:
         if tr.peak_z < self.cfg.min_alert_z:
@@ -287,6 +307,7 @@ class EdgeNode:
             "suppressed_weak": self.suppressed_weak,
             "dropped_transient": self.dropped_transient,
             "pending_verification": len(self.pending),
+            "camera_moves": self.camera_moves,
             "active_tracks": len(self.trk.tracks),
             "source_reconnects": self.source.reconnects,
             "last_frame_age_s": round(time.monotonic() - self.last_frame_t, 2) if self.last_frame_t else None,

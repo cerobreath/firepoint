@@ -191,3 +191,22 @@ def test_occluded_track_keeps_identity():
         confirmed += c
     assert len(confirmed) == 1
     assert next(iter(trk.tracks.values())).revived == 1
+
+
+def test_camera_motion_pauses_alerts_then_rebuilds_scene(tmp_path):
+    rng = np.random.default_rng(13)
+    frames = []
+    for i in range(120):
+        f = scene(rng, hot=(300, 200, 30))
+        f[350:420, 100:180] = 150
+        if 40 <= i < 55:
+            f = np.roll(f, 4 * (i - 39), axis=1)
+        elif i >= 55:
+            f = np.roll(f, 4 * 16, axis=1)
+        frames.append(f)
+    node, alerts = _run_node(tmp_path, frames)
+    assert node.camera_moves == 1
+    times = [datetime.fromisoformat(a.observed_at) for a in alerts]
+    assert len(alerts) >= 2, "hotspot alerted before the pan and again in the new view"
+    assert all(a.attrs["verified"] != "moving" for a in alerts), "a pan must not create moving-object alerts"
+    assert times == sorted(times)

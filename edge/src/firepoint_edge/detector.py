@@ -21,6 +21,7 @@ class DetectorParams:
     open_k: int = 3
     close_k: int = 7
     contain_frac: float = 0.6
+    cam_shift_px: float = 3.0
     merge_gap_px: int = 12
     proc_scale: float = 0.5
 
@@ -49,6 +50,7 @@ class FrameResult:
     offset: float
     agc_shock: bool
     stats: dict = field(default_factory=dict)
+    camera_shift: float = 0.0
 
 
 class ThermalDetector:
@@ -58,12 +60,18 @@ class ThermalDetector:
         self._mu: np.ndarray | None = None
         self._var: np.ndarray | None = None
         self._n = 0
+        self._prev: np.ndarray | None = None
+        self._win: np.ndarray | None = None
         sc = params.proc_scale
         odd = lambda k: max(3, round(k * sc) | 1)
         self._k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (odd(params.open_k), odd(params.open_k)))
         self._k_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (odd(params.close_k), odd(params.close_k)))
         self._k_top = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (odd(params.tophat_k), odd(params.tophat_k)))
         self._min_area = max(4, int(params.min_area * sc * sc))
+
+    def reset_background(self) -> None:
+        self._mu = self._var = None
+        self._n = 0
 
     def reset(self) -> None:
         self._ref = self._mu = self._var = None
@@ -86,6 +94,15 @@ class ThermalDetector:
         sc = self.p.proc_scale
         if sc != 1.0:
             frame = cv2.resize(frame, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
+        cur = frame.astype(np.float32)
+        if self._win is None or self._win.shape != cur.shape:
+            self._win = cv2.createHanningWindow(cur.shape[::-1], cv2.CV_32F)
+            self._prev = None
+        cam_shift = 0.0
+        if self._prev is not None:
+            (dx, dy), _resp = cv2.phaseCorrelate(self._prev, cur, self._win)
+            cam_shift = float(np.hypot(dx, dy)) / sc
+        self._prev = cur
         comp, gain, offset = self._compensate(frame)
 
         med = float(np.median(comp[::2, ::2]))
@@ -144,7 +161,7 @@ class ThermalDetector:
         self._mu = np.where(upd, self._mu + a * d, self._mu)
         self._var = np.where(upd, (1 - a) * self._var + a * d * d, self._var)
         self._n += 1
-        return FrameResult(blobs, gain, offset, bool(shock), {"median": med, "mad": mad, "fg_frac": float(mask.mean())})
+        return FrameResult(blobs, gain, offset, bool(shock), {"median": med, "mad": mad, "fg_frac": float(mask.mean())}, cam_shift)
 
 
 def _gap(a: Blob, b: Blob) -> float:
