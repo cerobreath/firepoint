@@ -1,0 +1,313 @@
+from __future__ import annotations
+
+import json
+import logging
+import signal
+import threading
+import time
+from collections import deque
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import cv2
+import numpy as np
+from firepoint_eo.contract import Evidence, EvidenceKind, Sensor
+
+from . import __version__
+from .config import EdgeConfig
+from .detector import ThermalDetector
+from .store import Outbox
+from .sync import Syncer
+from .tracker import Track, Tracker
+
+log = logging.getLogger(__name__)
+
+
+def _overlap(a, b) -> float:
+    ix = max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    return ix * iy / max(a[2] * a[3], 1)
+
+
+def _near(a, b) -> bool:
+    ca = (a[0] + a[2] / 2, a[1] + a[3] / 2)
+    cb = (b[0] + b[2] / 2, b[1] + b[3] / 2)
+    r = max(a[2], a[3], b[2], b[3]) * 0.75
+    return (ca[0] - cb[0]) ** 2 + (ca[1] - cb[1]) ** 2 <= r * r or _overlap(a, b) > 0.3
+
+
+def confidence(tr: Track) -> float:
+    z = 1.0 - np.exp(-max(tr.peak_z - 3.0, 0.0) / 3.0)
+    persist = min(1.0, tr.hits / 10.0) ** 0.5
+    return float(round(np.clip(0.2 + 0.7 * z * persist, 0.2, 0.9), 3))
+
+
+def make_evidence(tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_utc: datetime, crop_path: str | None) -> Evidence:
+    s = cfg.site
+    return Evidence(
+        kind=EvidenceKind.THERMAL_ANOMALY,
+        sensor=Sensor.THERMAL_GROUND,
+        observed_at=t_utc.isoformat(),
+        geometry={"type": "Point", "coordinates": [s.lon, s.lat]},
+        centroid=(s.lon, s.lat),
+        position_uncertainty_m=s.uncertainty_m,
+        confidence=confidence(tr),
+        magnitude=round(tr.peak_z, 2),
+        magnitude_unit="z",
+        scene_ids=(f"{cfg.device_id}/track/{tr.track_id}/{int(tr.first_t * 1000)}",),
+        attrs={
+            "device_id": cfg.device_id,
+            "track_id": tr.track_id,
+            "label": tr.label,
+            "bbox_xywh": list(tr.peak_bbox),
+            "frame_wh": [frame_shape[1], frame_shape[0]],
+            "hits": tr.hits,
+            "duration_s": round(tr.duration_s, 2),
+            "position_source": s.source,
+            "site_name": s.name,
+            "heading_deg": s.heading_deg,
+            "relative_only": True,
+            "note": "non-radiometric camera: z = contrast above scene, not temperature",
+            "detector": f"firepoint-edge {__version__} classic-agc",
+            "crop": Path(crop_path).name if crop_path else None,
+        },
+    )
+
+
+def annotate(frame: np.ndarray, tracks: list[Track], fps: float, lat_ms: float, link: str) -> np.ndarray:
+    img = cv2.applyColorMap(frame, cv2.COLORMAP_INFERNO) if frame.ndim == 2 else frame.copy()
+    for tr in tracks:
+        x, y, w, h = tr.bbox
+        col = (0, 255, 0) if tr.confirmed else (0, 200, 255)
+        cv2.rectangle(img, (x, y), (x + w, y + h), col, 2)
+        cv2.putText(img, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}", (x, max(12, y - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
+    cv2.putText(
+        img, f"{fps:4.1f} fps  {lat_ms:5.1f} ms  link:{link}  RELATIVE, not degC", (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA
+    )
+    return img
+
+
+class Source:
+    def __init__(self, uri: str, loop_file: bool):
+        self.uri, self.loop = uri, loop_file
+        self.is_file = not (uri.startswith(("rtsp://", "http://", "/dev/")) or uri.isdigit())
+        self.cap: cv2.VideoCapture | None = None
+        self._backoff = 0.5
+        self.reconnects = 0
+
+    def _open(self) -> None:
+        src = int(self.uri) if self.uri.isdigit() else self.uri
+        self.cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG) if self.uri.startswith("rtsp://") else cv2.VideoCapture(src)
+        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+    def read(self, stop: threading.Event) -> np.ndarray | None:
+        while not stop.is_set():
+            if self.cap is None or not self.cap.isOpened():
+                self._open()
+            ok, frame = self.cap.read()
+            if ok:
+                self._backoff = 0.5
+                return frame
+            if self.is_file and self.loop:
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                continue
+            if self.is_file:
+                return None
+            self.cap.release()
+            self.cap = None
+            self.reconnects += 1
+            log.warning("source lost, reconnect in %.1fs", self._backoff)
+            stop.wait(self._backoff)
+            self._backoff = min(self._backoff * 2, 10.0)
+        return None
+
+
+class EdgeNode:
+    def __init__(self, cfg: EdgeConfig):
+        self.cfg = cfg
+        self.stop = threading.Event()
+        self.det = ThermalDetector(cfg.detector)
+        self.trk = Tracker(cfg.tracker)
+        (cfg.data_dir / "crops").mkdir(parents=True, exist_ok=True)
+        self.outbox = Outbox(cfg.data_dir / "outbox.sqlite")
+        self.syncer = Syncer(self.outbox, cfg.server, cfg.device_id, cfg.token)
+        self.lat = deque(maxlen=200)
+        self.frames = 0
+        self.processed = 0
+        self.confirmed = 0
+        self.last_frame_t = 0.0
+        self.fps = 0.0
+        self._preview: bytes | None = None
+        self._plock = threading.Lock()
+        self.source = Source(cfg.source, cfg.loop_file)
+        self.regions: list[list] = []
+        self.suppressed = 0
+
+    def run(self) -> None:
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            signal.signal(sig, lambda *_: self.stop.set())
+        self.syncer.start()
+        http = ThreadingHTTPServer((self.cfg.http_bind, self.cfg.http_port), self._handler())
+        threading.Thread(target=http.serve_forever, daemon=True, name="http").start()
+        log.info("edge node %s up: source=%s http=:%d server=%s", self.cfg.device_id, self.cfg.source, self.cfg.http_port, self.cfg.server)
+        period = 1.0 / self.cfg.target_fps
+        next_t = 0.0
+        fps_win: deque[float] = deque(maxlen=30)
+        try:
+            while not self.stop.is_set():
+                frame = self.source.read(self.stop)
+                if frame is None:
+                    break
+                self.frames += 1
+                now = time.monotonic()
+                self.last_frame_t = now
+                if now < next_t:
+                    continue
+                next_t = now + period
+                self.step(frame, datetime.now(UTC), now)
+                fps_win.append(now)
+                if len(fps_win) > 1:
+                    self.fps = (len(fps_win) - 1) / (fps_win[-1] - fps_win[0])
+        finally:
+            self.syncer.stop()
+            http.shutdown()
+            self.outbox.close()
+            log.info("edge node stopped: frames=%d processed=%d confirmed=%d", self.frames, self.processed, self.confirmed)
+
+    def step(self, frame: np.ndarray, t_utc: datetime, t_mono: float, keep_preview: bool = True) -> list[Evidence]:
+        t0 = time.perf_counter()
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        res = self.det.process(gray)
+        blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
+        confirmed, _ended = self.trk.update(blobs, t_mono)
+        for tr in self.trk.tracks.values():
+            if tr.confirmed:
+                for r in self.regions:
+                    if _near(tr.bbox, r[0]):
+                        r[1] = t_mono
+        self.regions = [r for r in self.regions if t_mono - r[1] <= self.cfg.alert_cooldown_s]
+        out = []
+        for tr in confirmed:
+            hit = next((r for r in self.regions if _near(tr.bbox, r[0])), None)
+            if hit is not None:
+                hit[1] = t_mono
+                self.suppressed += 1
+                continue
+            self.regions.append([tr.bbox, t_mono])
+            crop_path = self._save_crop(gray, tr)
+            ev = make_evidence(tr, self.cfg, gray.shape, t_utc, crop_path)
+            if self.outbox.put(ev.to_dict(), crop_path):
+                self.confirmed += 1
+                out.append(ev)
+                log.info("ALERT track=%d label=%s z=%.1f conf=%.2f id=%s", tr.track_id, tr.label, tr.peak_z, ev.confidence, ev.evidence_id)
+        self.lat.append((time.perf_counter() - t0) * 1000)
+        self.processed += 1
+        if keep_preview:
+            img = annotate(gray, list(self.trk.tracks.values()), self.fps, self.lat[-1], self._link())
+            ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
+            if ok:
+                with self._plock:
+                    self._preview = jpg.tobytes()
+        return out
+
+    def _save_crop(self, gray: np.ndarray, tr: Track) -> str | None:
+        x, y, w, h = tr.bbox
+        pad = max(w, h) // 2 + 8
+        crop = gray[max(0, y - pad) : y + h + pad, max(0, x - pad) : x + w + pad]
+        if crop.size == 0:
+            return None
+        p = self.cfg.data_dir / "crops" / f"{self.cfg.device_id}-{tr.track_id}-{int(time.time() * 1000)}.jpg"
+        cv2.imwrite(str(p), cv2.applyColorMap(crop, cv2.COLORMAP_INFERNO), [cv2.IMWRITE_JPEG_QUALITY, 80])
+        return str(p)
+
+    def _link(self) -> str:
+        on = self.syncer.state["online"]
+        return "none" if not self.cfg.server else ("up" if on else ("down" if on is False else "?"))
+
+    def status(self) -> dict:
+        lat = sorted(self.lat)
+        q = self.outbox.counts()
+        return {
+            "device_id": self.cfg.device_id,
+            "version": __version__,
+            "fps": round(self.fps, 2),
+            "latency_ms_p50": round(lat[len(lat) // 2], 2) if lat else None,
+            "latency_ms_p95": round(lat[int(len(lat) * 0.95)], 2) if lat else None,
+            "frames": self.frames,
+            "processed": self.processed,
+            "alerts": self.confirmed,
+            "suppressed_repeats": self.suppressed,
+            "active_tracks": len(self.trk.tracks),
+            "source_reconnects": self.source.reconnects,
+            "last_frame_age_s": round(time.monotonic() - self.last_frame_t, 2) if self.last_frame_t else None,
+            "queue": q,
+            "link": self._link(),
+            "sync": self.syncer.state,
+            "site": {"lat": self.cfg.site.lat, "lon": self.cfg.site.lon, "uncertainty_m": self.cfg.site.uncertainty_m, "source": self.cfg.site.source},
+        }
+
+    def _handler(self):
+        node = self
+
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _send(self, code: int, body: bytes, ctype: str) -> None:
+                self.send_response(code)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                path = self.path.split("?")[0]
+                if path == "/healthz":
+                    age = time.monotonic() - node.last_frame_t if node.last_frame_t else 1e9
+                    self._send(200 if age < 5 else 503, json.dumps({"ok": age < 5, "last_frame_age_s": round(age, 2)}).encode(), "application/json")
+                elif path == "/api/v1/status":
+                    self._send(200, json.dumps(node.status(), default=str).encode(), "application/json")
+                elif path == "/api/v1/evidence":
+                    self._send(200, json.dumps(node.outbox.recent(100), default=str).encode(), "application/json")
+                elif path == "/metrics":
+                    self._send(200, node.prometheus().encode(), "text/plain; version=0.0.4")
+                elif path == "/preview.jpg":
+                    with node._plock:
+                        b = node._preview
+                    self._send(200, b, "image/jpeg") if b else self._send(503, b"no frame", "text/plain")
+                elif path == "/preview.mjpg":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=f")
+                    self.end_headers()
+                    try:
+                        while not node.stop.is_set():
+                            with node._plock:
+                                b = node._preview
+                            if b:
+                                self.wfile.write(b"--f\r\nContent-Type: image/jpeg\r\nContent-Length: " + str(len(b)).encode() + b"\r\n\r\n" + b + b"\r\n")
+                            time.sleep(1.0 / max(node.cfg.target_fps, 1))
+                    except (BrokenPipeError, ConnectionResetError):
+                        pass
+                else:
+                    self._send(404, b"not found", "text/plain")
+
+        return H
+
+    def prometheus(self) -> str:
+        s = self.status()
+        q = s["queue"]
+        lines = [
+            f"firepoint_edge_fps {s['fps']}",
+            f"firepoint_edge_latency_ms_p50 {s['latency_ms_p50'] or 0}",
+            f"firepoint_edge_latency_ms_p95 {s['latency_ms_p95'] or 0}",
+            f"firepoint_edge_frames_total {s['frames']}",
+            f"firepoint_edge_alerts_total {s['alerts']}",
+            f"firepoint_edge_queue_pending {q['pending']}",
+            f"firepoint_edge_queue_total {q['total']}",
+            f"firepoint_edge_link_up {1 if s['link'] == 'up' else 0}",
+            f"firepoint_edge_source_reconnects_total {s['source_reconnects']}",
+        ]
+        return "\n".join(lines) + "\n"

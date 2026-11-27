@@ -1,0 +1,33 @@
+[Unit]
+Description=Fire Point edge node: onboard thermal anomaly detection + offline outbox
+After=network-online.target mediamtx.service
+Wants=network-online.target mediamtx.service
+
+[Service]
+Type=simple
+User=firepoint
+Group=firepoint
+Environment=PYTHONPATH=/opt/firepoint/src:/opt/firepoint/edge
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/firepoint-edge/secrets.env
+ExecStart=/usr/bin/python3 -m firepoint_edge.cli run /etc/firepoint-edge/edge.toml
+Restart=always
+RestartSec=2
+StateDirectory=firepoint-edge
+StateDirectoryMode=0750
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryMax=1G
+CPUQuota=200%
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,100 @@
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import cv2
+
+from .config import ConfigError, EdgeConfig, SiteConfig, load
+from .node import EdgeNode, annotate
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="firepoint-edge")
+    p.add_argument("-v", "--verbose", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("config", type=Path)
+    rp = sub.add_parser("replay")
+    rp.add_argument("video", type=Path)
+    rp.add_argument("--out", type=Path, default=None, help="annotated MP4")
+    rp.add_argument("--data-dir", type=Path, default=Path("data/firepoint/edge-replay"))
+    rp.add_argument("--site", default="49.742,30.677", help="lat,lon used for evidence (fixed-site)")
+    rp.add_argument("--fps", type=float, default=10.0)
+    a = p.parse_args(argv)
+    logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+    try:
+        if a.cmd == "run":
+            EdgeNode(load(a.config)).run()
+            return 0
+        lat, lon = (float(x) for x in a.site.split(","))
+        cfg = EdgeConfig(
+            device_id="replay", source=str(a.video), site=SiteConfig(lat, lon, 150.0, "fixed-site", "replay"), data_dir=a.data_dir, target_fps=a.fps
+        )
+        return replay(cfg, a.out)
+    except ConfigError as e:
+        logging.error("%s", e)
+        return 2
+
+
+def replay(cfg: EdgeConfig, out: Path | None) -> int:
+    node = EdgeNode(cfg)
+    cap = cv2.VideoCapture(cfg.source)
+    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
+    step = max(1, round(src_fps / cfg.target_fps))
+    writer = None
+    t0 = datetime.now(UTC)
+    i = 0
+    alerts = []
+    wall = time.perf_counter()
+    while True:
+        ok, frame = cap.read()
+        if not ok:
+            break
+        i += 1
+        if i % step:
+            continue
+        ts = i / src_fps
+        alerts += node.step(frame, t0 + timedelta(seconds=ts), ts, keep_preview=False)
+        if out is not None:
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            img = annotate(gray, list(node.trk.tracks.values()), cfg.target_fps, node.lat[-1], "replay")
+            if writer is None:
+                out.parent.mkdir(parents=True, exist_ok=True)
+                writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), cfg.target_fps, (img.shape[1], img.shape[0]))
+            writer.write(img)
+    if writer is not None:
+        writer.release()
+    lat = sorted(node.lat)
+    summary = {
+        "frames_read": i,
+        "frames_processed": node.processed,
+        "wall_s": round(time.perf_counter() - wall, 2),
+        "latency_ms_p50": round(lat[len(lat) // 2], 2) if lat else None,
+        "latency_ms_p95": round(lat[int(len(lat) * 0.95)], 2) if lat else None,
+        "alerts": [
+            {
+                "track": e.attrs["track_id"],
+                "label": e.attrs["label"],
+                "z": e.magnitude,
+                "conf": e.confidence,
+                "bbox": e.attrs["bbox_xywh"],
+                "t": e.observed_at[11:19],
+            }
+            for e in alerts
+        ],
+        "outbox": node.outbox.counts(),
+    }
+    node.outbox.close()
+    print(json.dumps(summary, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
