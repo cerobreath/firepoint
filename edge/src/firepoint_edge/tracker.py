@@ -28,6 +28,7 @@ class TrackerParams:
     confirm_window: int = 8
     max_misses: int = 15
     reid_s: float = 3.0
+    size_ratio: float = 0.5
     history: int = 120
 
 
@@ -69,7 +70,15 @@ class Tracker:
         self._ids = itertools.count(1)
 
     def update(self, blobs: list[Blob], t: float) -> tuple[list[Track], list[Track]]:
-        pairs = sorted(((iou(tr.bbox, b.bbox), tid, j) for tid, tr in self.tracks.items() for j, b in enumerate(blobs)), reverse=True)
+        pairs = sorted(
+            (
+                (iou(tr.bbox, b.bbox), tid, j)
+                for tid, tr in self.tracks.items()
+                for j, b in enumerate(blobs)
+                if self.p.size_ratio <= (b.w * b.h) / max(tr.bbox[2] * tr.bbox[3], 1) <= 1 / self.p.size_ratio
+            ),
+            reverse=True,
+        )
         used_t, used_b = set(), set()
         for score, tid, j in pairs:
             if score < self.p.iou_min:

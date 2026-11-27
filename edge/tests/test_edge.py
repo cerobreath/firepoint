@@ -195,9 +195,12 @@ def test_occluded_track_keeps_identity():
 
 def test_camera_motion_pauses_alerts_then_rebuilds_scene(tmp_path):
     rng = np.random.default_rng(13)
+    import cv2
+
+    texture = cv2.GaussianBlur(rng.normal(0, 350, (H, W)).astype(np.float32), (0, 0), 4)
     frames = []
     for i in range(120):
-        f = scene(rng, hot=(300, 200, 30))
+        f = np.clip(scene(rng, hot=(300, 200, 30)).astype(np.float32) + texture, 0, 255).astype(np.uint8)
         f[350:420, 100:180] = 150
         if 40 <= i < 55:
             f = np.roll(f, 4 * (i - 39), axis=1)
@@ -210,3 +213,57 @@ def test_camera_motion_pauses_alerts_then_rebuilds_scene(tmp_path):
     assert len(alerts) >= 2, "hotspot alerted before the pan and again in the new view"
     assert all(a.attrs["verified"] != "moving" for a in alerts), "a pan must not create moving-object alerts"
     assert times == sorted(times)
+
+
+def test_hot_body_entering_with_agc_reaction_gives_no_background_false_alarms():
+    rng = np.random.default_rng(20)
+    det = ThermalDetector()
+    run(det, [scene(rng) for _ in range(30)])
+    res = []
+    for _ in range(10):
+        f = scene(rng).astype(np.float32)
+        f[50:250, 50:250] = 240
+        f = np.clip(f * 0.8, 0, 255)
+        res.append(det.process(f.astype(np.uint8)))
+    for r in res[2:]:
+        outside = [b for b in r.blobs if not (b.x >= 40 and b.y >= 40 and b.x + b.w <= 262 and b.y + b.h <= 262)]
+        assert outside == [], outside
+
+
+def _person(f, x, y, v=210):
+    f[y : y + 80, x : x + 30] = v
+
+
+def test_imprint_where_a_person_stood_is_suppressed_even_if_not_yet_cooling(tmp_path):
+    rng = np.random.default_rng(21)
+    frames = []
+    for i in range(30):
+        f = scene(rng)
+        _person(f, 100 + 7 * i, 200)
+        frames.append(f)
+    for _ in range(30):
+        f = scene(rng)
+        _person(f, 310, 200)
+        frames.append(f)
+    for i in range(60):
+        f = scene(rng)
+        f[240:280, 312:338] = 165
+        _person(f, 310 + 6 * (i + 1), 200)
+        frames.append(f)
+    node, alerts = _run_node(tmp_path, frames)
+    imprint_alerts = [a for a in alerts if a.attrs["bbox_xywh"][0] in range(290, 340) and a.attrs["verified"] != "moving"]
+    assert imprint_alerts == [] and node.suppressed_residual >= 1
+
+
+def test_mirror_reflection_of_a_moving_person_is_suppressed(tmp_path):
+    rng = np.random.default_rng(22)
+    frames = []
+    for i in range(50):
+        f = scene(rng)
+        x = 60 + 4 * i
+        _person(f, x, 150, 215)
+        _person(f, 600 - x, 150, 135)
+        frames.append(f)
+    node, alerts = _run_node(tmp_path, frames)
+    assert node.suppressed_reflection >= 1
+    assert all(a.magnitude > 10 for a in alerts), [(a.attrs["bbox_xywh"], a.magnitude) for a in alerts]

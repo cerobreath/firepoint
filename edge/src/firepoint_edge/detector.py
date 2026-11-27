@@ -21,7 +21,11 @@ class DetectorParams:
     open_k: int = 3
     close_k: int = 7
     contain_frac: float = 0.6
+    agc_jump: float = 0.2
     cam_shift_px: float = 3.0
+    cam_tile_support: float = (
+        0.6
+    )
     merge_gap_px: int = 12
     proc_scale: float = 0.5
 
@@ -61,6 +65,9 @@ class ThermalDetector:
         self._var: np.ndarray | None = None
         self._n = 0
         self._prev: np.ndarray | None = None
+        self._fg: np.ndarray | None = None
+        self._last_gain: float | None = None
+        self._agc_jump = False
         self._win: np.ndarray | None = None
         sc = params.proc_scale
         odd = lambda k: max(3, round(k * sc) | 1)
@@ -71,6 +78,7 @@ class ThermalDetector:
 
     def reset_background(self) -> None:
         self._mu = self._var = None
+        self._fg = None
         self._n = 0
 
     def reset(self) -> None:
@@ -78,12 +86,18 @@ class ThermalDetector:
         self._n = 0
 
     def _compensate(self, f: np.ndarray) -> tuple[np.ndarray, float, float]:
-        sample = f[::4, ::4].ravel()
+        sub = cv2.GaussianBlur(f, (0, 0), 1.5)[::4, ::4]
+        ok = (sub > 2) & (sub < 253)
+        if self._fg is not None and self._fg.shape == f.shape:
+            ok &= ~self._fg[::4, ::4]
+        sample = sub[ok] if ok.sum() > 200 else sub.ravel()
         cur = np.percentile(sample, (10, 50, 90)).astype(np.float64)
         if self._ref is None:
             self._ref = cur.copy()
         a, b = np.polyfit(cur, self._ref, 1) if np.ptp(cur) > 1e-3 else (1.0, float(self._ref[1] - cur[1]))
         a = float(np.clip(a, 0.25, 4.0))
+        self._agc_jump = self._last_gain is not None and abs(a / self._last_gain - 1.0) > self.p.agc_jump
+        self._last_gain = a
         comp = f.astype(np.float32) * a + float(b)
         self._ref = (1 - self.p.ref_alpha) * self._ref + self.p.ref_alpha * cur
         return comp, a, float(b)
@@ -101,7 +115,9 @@ class ThermalDetector:
         cam_shift = 0.0
         if self._prev is not None:
             (dx, dy), _resp = cv2.phaseCorrelate(self._prev, cur, self._win)
-            cam_shift = float(np.hypot(dx, dy)) / sc
+            shift = float(np.hypot(dx, dy)) / sc
+            if shift > self.p.cam_shift_px and _global_shift_support(self._prev, cur, dx, dy) >= self.p.cam_tile_support:
+                cam_shift = shift
         self._prev = cur
         comp, gain, offset = self._compensate(frame)
 
@@ -127,7 +143,7 @@ class ThermalDetector:
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._k_open)
         mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, self._k_close)
 
-        shock = mask.mean() > self.p.max_area_frac
+        shock = bool(mask.mean() > self.p.max_area_frac or self._agc_jump)
         blobs: list[Blob] = []
         if not shock:
             n, lab, st, _ = cv2.connectedComponentsWithStats(mask, connectivity=8)
@@ -161,6 +177,7 @@ class ThermalDetector:
         self._mu = np.where(upd, self._mu + a * d, self._mu)
         self._var = np.where(upd, (1 - a) * self._var + a * d * d, self._var)
         self._n += 1
+        self._fg = cv2.dilate(mask, self._k_close) > 0 if not shock else self._fg
         return FrameResult(blobs, gain, offset, bool(shock), {"median": med, "mad": mad, "fg_frac": float(mask.mean())}, cam_shift)
 
 
@@ -206,3 +223,22 @@ def merge_blobs(blobs: list[Blob], contain_frac: float, gap_px: int) -> list[Blo
             if changed:
                 break
     return items
+
+
+def _global_shift_support(prev: np.ndarray, cur: np.ndarray, dx: float, dy: float, grid: int = 4) -> float:
+    h, w = cur.shape
+    m = np.float32([[1, 0, dx], [0, 1, dy]])
+    moved = cv2.warpAffine(prev, m, (w, h), borderMode=cv2.BORDER_REPLICATE)
+    d0, d1 = np.abs(cur - prev), np.abs(cur - moved)
+    noise = 3.0 * float(np.median(d1)) + 1e-3
+    pad = int(np.ceil(max(abs(dx), abs(dy)))) + 1
+    better = 0
+    for i in range(grid):
+        for j in range(grid):
+            ys = slice(max(i * h // grid, pad), min((i + 1) * h // grid, h - pad))
+            xs = slice(max(j * w // grid, pad), min((j + 1) * w // grid, w - pad))
+            if ys.stop <= ys.start or xs.stop <= xs.start:
+                continue
+            a, b = float(d0[ys, xs].mean()), float(d1[ys, xs].mean())
+            better += a > noise and b < 0.7 * a
+    return better / (grid * grid)

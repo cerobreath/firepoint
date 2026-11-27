@@ -45,13 +45,31 @@ def confidence(tr: Track) -> float:
 
 def cooling_trend(tr: Track, window_s: float) -> float | None:
     t_end = tr.hist[-1][0]
-    pts = [(h[0], h[1]) for h in tr.hist if t_end - h[0] <= window_s]
+    pts = [(h[0], h[1]) for h in tr.hist if t_end - h[0] <= window_s and h[1] > 0]
     if len(pts) < 5:
         return None
     t, z = np.array(pts).T
-    slope = np.polyfit(t - t[0], z, 1)[0]
-    base = max(float(np.mean(z)), 1e-3)
-    return float(slope * window_s / base)
+    slope = np.polyfit(t - t[0], np.log(z), 1)[0]
+    return float(np.expm1(slope * window_s))
+
+
+def velocity_corr(a: Track, b: Track, window_s: float = 3.0) -> float:
+    ta = {round(h[0], 2): (h[2], h[3]) for h in a.hist}
+    tb = {round(h[0], 2): (h[2], h[3]) for h in b.hist}
+    common = sorted(t for t in ta if t in tb and t >= max(ta) - window_s)
+    if len(common) < 6:
+        return 0.0
+    va = np.diff(np.array([ta[t] for t in common]), axis=0)
+    vb = np.diff(np.array([tb[t] for t in common]), axis=0)
+    speed_a, speed_b = np.linalg.norm(va, axis=1).mean(), np.linalg.norm(vb, axis=1).mean()
+    if speed_a < 0.5 or speed_b < 0.5:
+        return 0.0
+    best = 0.0
+    for sx in (1, -1):
+        for sy in (1, -1):
+            d = np.linalg.norm(va - vb * np.array([sx, sy]), axis=1).sum()
+            best = max(best, 1.0 - d / (np.linalg.norm(va, axis=1).sum() + np.linalg.norm(vb, axis=1).sum()))
+    return float(best)
 
 
 def make_evidence(tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_utc: datetime, crop_path: str | None, verified: str = "") -> Evidence:
@@ -161,6 +179,8 @@ class EdgeNode:
         self.suppressed = 0
         self.suppressed_residual = 0
         self.suppressed_weak = 0
+        self.suppressed_reflection = 0
+        self.occupancy: list[tuple] = []
         self.dropped_transient = 0
         self.pending: dict[int, Track] = {}
         self.settle_until = 0.0
@@ -222,27 +242,35 @@ class EdgeNode:
                         r[1] = t_mono
         self.regions = [r for r in self.regions if t_mono - r[1] <= self.cfg.alert_cooldown_s]
         out = []
+        for tr in self.trk.tracks.values():
+            if tr.confirmed and tr.displacement() > self.cfg.static_px:
+                self.occupancy.append((tr.bbox, t_mono))
+        self.occupancy = [o for o in self.occupancy if t_mono - o[1] <= self.cfg.provenance_s]
+
         for tr in confirmed:
-            if tr.displacement() > self.cfg.static_px:
-                out += self._alert(tr, gray, t_utc, t_mono, "moving")
-            else:
-                self.pending[tr.track_id] = tr
+            self.pending[tr.track_id] = tr
         for tid, tr in list(self.pending.items()):
             if tid not in self.trk.tracks:
                 del self.pending[tid]
                 self.dropped_transient += 1
                 continue
             if tr.displacement() > self.cfg.static_px:
+                verdict = self._reflection_verdict(tr, t_mono)
+                if verdict == "wait":
+                    continue
                 del self.pending[tid]
+                if verdict == "reflection":
+                    continue
                 out += self._alert(tr, gray, t_utc, t_mono, "moving")
                 continue
             if t_mono - (tr.confirmed_t or t_mono) < self.cfg.verify_s:
                 continue
             del self.pending[tid]
             trend = cooling_trend(tr, self.cfg.verify_s)
-            if trend is not None and trend < -self.cfg.cooling_frac:
+            born_in_occupied = any(_overlap(tr.peak_bbox, o[0]) > 0.3 and o[1] <= tr.first_t + 0.5 for o in self.occupancy)
+            if trend is not None and (trend < -self.cfg.cooling_frac or (born_in_occupied and trend < self.cfg.cooling_frac)):
                 self.suppressed_residual += 1
-                log.info("residual heat suppressed track=%d trend=%.2f", tr.track_id, trend)
+                log.info("residual heat suppressed track=%d trend=%+.2f provenance=%s", tr.track_id, trend, born_in_occupied)
                 continue
             out += self._alert(tr, gray, t_utc, t_mono, f"static-stable({trend:+.2f})" if trend is not None else "static")
         self._finish(gray, t0, keep_preview, None)
@@ -257,6 +285,23 @@ class EdgeNode:
             if ok:
                 with self._plock:
                     self._preview = jpg.tobytes()
+
+    def _reflection_verdict(self, tr: Track, t_mono: float) -> str:
+        waiting = False
+        for other in self.trk.tracks.values():
+            if other is tr or other.peak_z <= tr.peak_z or tr.peak_z > self.cfg.reflection_ratio * other.peak_z:
+                continue
+            if min(len(tr.hist), len(other.hist)) < 10:
+                waiting = True
+                continue
+            r = velocity_corr(tr, other)
+            if r >= self.cfg.reflection_corr:
+                self.suppressed_reflection += 1
+                log.info("reflection suppressed track=%d of track=%d coupling=%.2f", tr.track_id, other.track_id, r)
+                return "reflection"
+        if waiting and t_mono - (tr.confirmed_t or t_mono) < self.cfg.reflection_wait_s:
+            return "wait"
+        return "real"
 
     def _alert(self, tr: Track, gray: np.ndarray, t_utc: datetime, t_mono: float, verified: str) -> list[Evidence]:
         if tr.peak_z < self.cfg.min_alert_z:
@@ -305,6 +350,7 @@ class EdgeNode:
             "suppressed_repeats": self.suppressed,
             "suppressed_residual_heat": self.suppressed_residual,
             "suppressed_weak": self.suppressed_weak,
+            "suppressed_reflection": self.suppressed_reflection,
             "dropped_transient": self.dropped_transient,
             "pending_verification": len(self.pending),
             "camera_moves": self.camera_moves,

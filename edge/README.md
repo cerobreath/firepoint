@@ -24,17 +24,32 @@ and DDE sharpens edges (intel `f272add2`). Pixel values are not temperatures. Th
 
 ## Detector
 
-1. AGC compensation: robust affine fit of frame percentiles (p10/p50/p90) onto a slowly adapting reference.
-2. Static hotspots: robust z against the frame (median/MAD) **and** white top-hat contrast against the neighbourhood,
-   so fires and overheated equipment are found even when nothing moves.
+1. AGC compensation on **background pixels only** (Yalcin, Collins & Hebert, CVIU 2007): last frame's
+   foreground and clipped pixels are excluded, percentiles come from a blurred frame (DDE is local); an
+   abrupt gain change between frames is an AGC jump and that frame is skipped.
+2. Static hotspots: seeds = robust z against the frame (median/MAD) **and** white top-hat contrast;
+   hysteresis grows each seed over the connected warm region, so large objects are found whole.
 3. Warm movers: per-pixel EMA background with selective update (foreground does not leak into the model).
-4. Morphology, connected components, containment merge (an arm next to a body is one object).
-5. Tracker: IoU association, confirmation after 5 hits in the first 8+5 frames, 15-frame miss tolerance,
-   60 s alert cooldown per image region, operator ignore zones (known lamps).
+4. Blob merge: touching (gap <= 12 px) or nested blobs are one object (body + feet).
+5. Camera ego-motion: phase correlation, accepted only if the shift explains most tiles of the frame
+   (a large moving person is not a camera move); alerts pause and the scene model resets.
+6. Tracker: IoU with a size gate (no identity switch onto a smaller imprint), N-of-M confirmation,
+   re-identification within 3 s, 60 s alert cooldown per image region, operator ignore zones.
+7. Decisions per confirmed track:
+   - moving -> alert, unless it is a **reflection**: weaker (<0.6 of a brighter track) and motion-locked
+     to it, mirror allowed (LWIR glass/mirror reflections are specular: Liu & Vondrick 2023);
+   - static -> observed 3 s, suppressed as **residual heat** if a Newton-cooling fit of ln(contrast) shows
+     >10% loss, or if it was born where a person stood within 120 s and is not warming (provenance rule:
+     imprints can only cool, often too slowly to measure in 3 s);
+   - anything weaker than z = 5 is shown in the preview but never alerts.
 
-Measured on the team Pi 5 (8 GB, no cooler) with the live camera: **9.7 fps processed, 10.6 ms p50 per frame,
-~30% of one core, 66 °C**. Downscaled detection (`proc_scale = 0.5`) cut latency from 72 ms to 8.6 ms with the
-same detections on the recorded clip.
+Why "relative anomaly" is legitimate: ASTM E1934 distinguishes **qualitative** thermographic surveys
+(anomalies without temperatures) from quantitative ones, and ANSI/NETA MTS rates findings by delta-T
+between similar components. The node performs a qualitative survey and reports contrast above the scene.
+
+Measured on the team Pi 5 (8 GB, no cooler) with the live camera: **~10 fps processed, 15-17 ms p50 per
+frame**, ~30% of one core. Recorded clips: 6 alerts each, all z >= 6; 7 imprints suppressed on clip60b;
+0 false camera moves on static clips.
 
 ## Install on the Pi
 
