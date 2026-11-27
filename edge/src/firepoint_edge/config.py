@@ -35,6 +35,10 @@ class EdgeConfig:
     http_bind: str = "0.0.0.0"
     loop_file: bool = False
     alert_cooldown_s: float = 60.0
+    verify_s: float = 3.0
+    cooling_frac: float = 0.10
+    static_px: float = 15.0
+    min_alert_z: float = 5.0
     ignore_zones: tuple = ()
     detector: DetectorParams = field(default_factory=DetectorParams)
     tracker: TrackerParams = field(default_factory=TrackerParams)
@@ -64,6 +68,10 @@ def load(path: Path) -> EdgeConfig:
         "http_bind",
         "loop_file",
         "alert_cooldown_s",
+        "verify_s",
+        "cooling_frac",
+        "static_px",
+        "min_alert_z",
         "ignore_zones",
         "site",
         "detector",
@@ -85,6 +93,10 @@ def load(path: Path) -> EdgeConfig:
         http_bind=str(raw.get("http_bind", "0.0.0.0")),
         loop_file=bool(raw.get("loop_file", False)),
         alert_cooldown_s=float(raw.get("alert_cooldown_s", 60.0)),
+        verify_s=float(raw.get("verify_s", 3.0)),
+        cooling_frac=float(raw.get("cooling_frac", 0.10)),
+        static_px=float(raw.get("static_px", 15.0)),
+        min_alert_z=float(raw.get("min_alert_z", 5.0)),
         ignore_zones=tuple(tuple(int(v) for v in z) for z in raw.get("ignore_zones", [])),
         detector=_mk(DetectorParams, raw.get("detector"), "detector"),
         tracker=_mk(TrackerParams, raw.get("tracker"), "tracker"),

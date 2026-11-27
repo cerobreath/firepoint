@@ -43,7 +43,18 @@ def confidence(tr: Track) -> float:
     return float(round(np.clip(0.2 + 0.7 * z * persist, 0.2, 0.9), 3))
 
 
-def make_evidence(tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_utc: datetime, crop_path: str | None) -> Evidence:
+def cooling_trend(tr: Track, window_s: float) -> float | None:
+    t_end = tr.hist[-1][0]
+    pts = [(h[0], h[1]) for h in tr.hist if t_end - h[0] <= window_s]
+    if len(pts) < 5:
+        return None
+    t, z = np.array(pts).T
+    slope = np.polyfit(t - t[0], z, 1)[0]
+    base = max(float(np.mean(z)), 1e-3)
+    return float(slope * window_s / base)
+
+
+def make_evidence(tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_utc: datetime, crop_path: str | None, verified: str = "") -> Evidence:
     s = cfg.site
     return Evidence(
         kind=EvidenceKind.THERMAL_ANOMALY,
@@ -70,6 +81,8 @@ def make_evidence(tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_ut
             "relative_only": True,
             "note": "non-radiometric camera: z = contrast above scene, not temperature",
             "detector": f"firepoint-edge {__version__} classic-agc",
+            "verified": verified,
+            "revived": tr.revived,
             "crop": Path(crop_path).name if crop_path else None,
         },
     )
@@ -143,6 +156,10 @@ class EdgeNode:
         self.source = Source(cfg.source, cfg.loop_file)
         self.regions: list[list] = []
         self.suppressed = 0
+        self.suppressed_residual = 0
+        self.suppressed_weak = 0
+        self.dropped_transient = 0
+        self.pending: dict[int, Track] = {}
 
     def run(self) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT):
@@ -189,18 +206,28 @@ class EdgeNode:
         self.regions = [r for r in self.regions if t_mono - r[1] <= self.cfg.alert_cooldown_s]
         out = []
         for tr in confirmed:
-            hit = next((r for r in self.regions if _near(tr.bbox, r[0])), None)
-            if hit is not None:
-                hit[1] = t_mono
-                self.suppressed += 1
+            if tr.displacement() > self.cfg.static_px:
+                out += self._alert(tr, gray, t_utc, t_mono, "moving")
+            else:
+                self.pending[tr.track_id] = tr
+        for tid, tr in list(self.pending.items()):
+            if tid not in self.trk.tracks:
+                del self.pending[tid]
+                self.dropped_transient += 1
                 continue
-            self.regions.append([tr.bbox, t_mono])
-            crop_path = self._save_crop(gray, tr)
-            ev = make_evidence(tr, self.cfg, gray.shape, t_utc, crop_path)
-            if self.outbox.put(ev.to_dict(), crop_path):
-                self.confirmed += 1
-                out.append(ev)
-                log.info("ALERT track=%d label=%s z=%.1f conf=%.2f id=%s", tr.track_id, tr.label, tr.peak_z, ev.confidence, ev.evidence_id)
+            if tr.displacement() > self.cfg.static_px:
+                del self.pending[tid]
+                out += self._alert(tr, gray, t_utc, t_mono, "moving")
+                continue
+            if t_mono - (tr.confirmed_t or t_mono) < self.cfg.verify_s:
+                continue
+            del self.pending[tid]
+            trend = cooling_trend(tr, self.cfg.verify_s)
+            if trend is not None and trend < -self.cfg.cooling_frac:
+                self.suppressed_residual += 1
+                log.info("residual heat suppressed track=%d trend=%.2f", tr.track_id, trend)
+                continue
+            out += self._alert(tr, gray, t_utc, t_mono, f"static-stable({trend:+.2f})" if trend is not None else "static")
         self.lat.append((time.perf_counter() - t0) * 1000)
         self.processed += 1
         if keep_preview:
@@ -210,6 +237,24 @@ class EdgeNode:
                 with self._plock:
                     self._preview = jpg.tobytes()
         return out
+
+    def _alert(self, tr: Track, gray: np.ndarray, t_utc: datetime, t_mono: float, verified: str) -> list[Evidence]:
+        if tr.peak_z < self.cfg.min_alert_z:
+            self.suppressed_weak += 1
+            return []
+        hit = next((r for r in self.regions if _near(tr.bbox, r[0])), None)
+        if hit is not None:
+            hit[1] = t_mono
+            self.suppressed += 1
+            return []
+        self.regions.append([tr.bbox, t_mono])
+        crop_path = self._save_crop(gray, tr)
+        ev = make_evidence(tr, self.cfg, gray.shape, t_utc, crop_path, verified)
+        if not self.outbox.put(ev.to_dict(), crop_path):
+            return []
+        self.confirmed += 1
+        log.info("ALERT track=%d label=%s %s z=%.1f conf=%.2f id=%s", tr.track_id, tr.label, verified, tr.peak_z, ev.confidence, ev.evidence_id)
+        return [ev]
 
     def _save_crop(self, gray: np.ndarray, tr: Track) -> str | None:
         x, y, w, h = tr.bbox
@@ -238,6 +283,10 @@ class EdgeNode:
             "processed": self.processed,
             "alerts": self.confirmed,
             "suppressed_repeats": self.suppressed,
+            "suppressed_residual_heat": self.suppressed_residual,
+            "suppressed_weak": self.suppressed_weak,
+            "dropped_transient": self.dropped_transient,
+            "pending_verification": len(self.pending),
             "active_tracks": len(self.trk.tracks),
             "source_reconnects": self.source.reconnects,
             "last_frame_age_s": round(time.monotonic() - self.last_frame_t, 2) if self.last_frame_t else None,

@@ -14,12 +14,14 @@ class DetectorParams:
     z_static: float = 3.5
     tophat_k: int = 31
     tophat_z: float = 2.5
+    z_grow: float = 2.5
     z_motion: float = 4.0
     min_area: int = 40
     max_area_frac: float = 0.25
     open_k: int = 3
     close_k: int = 7
     contain_frac: float = 0.6
+    merge_gap_px: int = 12
     proc_scale: float = 0.5
 
 
@@ -91,7 +93,13 @@ class ThermalDetector:
         z_frame = (comp - med) / mad
 
         top = cv2.morphologyEx(comp, cv2.MORPH_TOPHAT, self._k_top) / mad
-        static = (z_frame > self.p.z_static) & (top > self.p.tophat_z)
+        seed = (z_frame > self.p.z_static) & (top > self.p.tophat_z)
+        static = np.zeros_like(seed)
+        if seed.any():
+            grow = (z_frame > self.p.z_grow).astype(np.uint8)
+            _, glab = cv2.connectedComponents(grow, connectivity=8)
+            keep = np.unique(glab[seed])
+            static = np.isin(glab, keep[keep > 0])
 
         if self._mu is None:
             self._mu, self._var = comp.copy(), np.full_like(comp, mad * mad)
@@ -128,7 +136,7 @@ class ThermalDetector:
                     )
                 )
 
-        blobs = _drop_contained(blobs, self.p.contain_frac)
+        blobs = merge_blobs(blobs, self.p.contain_frac, self.p.merge_gap_px)
 
         a = self.p.bg_alpha
         upd = (mask == 0) | shock
@@ -139,19 +147,45 @@ class ThermalDetector:
         return FrameResult(blobs, gain, offset, bool(shock), {"median": med, "mad": mad, "fg_frac": float(mask.mean())})
 
 
-def _drop_contained(blobs: list[Blob], frac: float) -> list[Blob]:
-    keep = []
-    order = sorted(blobs, key=lambda b: -b.w * b.h)
-    for b in order:
-        inside = False
-        for big in keep:
-            ix = max(0, min(b.x + b.w, big.x + big.w) - max(b.x, big.x))
-            iy = max(0, min(b.y + b.h, big.y + big.h) - max(b.y, big.y))
-            if ix * iy >= frac * b.w * b.h:
-                big.peak_z = max(big.peak_z, b.peak_z)
-                big.motion_frac = max(big.motion_frac, b.motion_frac)
-                inside = True
+def _gap(a: Blob, b: Blob) -> float:
+    dx = max(0, max(a.x, b.x) - min(a.x + a.w, b.x + b.w))
+    dy = max(0, max(a.y, b.y) - min(a.y + a.h, b.y + b.h))
+    return max(dx, dy)
+
+
+def _inside_frac(a: Blob, b: Blob) -> float:
+    ix = max(0, min(a.x + a.w, b.x + b.w) - max(a.x, b.x))
+    iy = max(0, min(a.y + a.h, b.y + b.h) - max(a.y, b.y))
+    return ix * iy / max(min(a.w * a.h, b.w * b.h), 1)
+
+
+def merge_blobs(blobs: list[Blob], contain_frac: float, gap_px: int) -> list[Blob]:
+    items = list(blobs)
+    changed = True
+    while changed and len(items) > 1:
+        changed = False
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                a, b = items[i], items[j]
+                if _gap(a, b) <= gap_px or _inside_frac(a, b) >= contain_frac:
+                    x0, y0 = min(a.x, b.x), min(a.y, b.y)
+                    x1, y1 = max(a.x + a.w, b.x + b.w), max(a.y + a.h, b.y + b.h)
+                    area = a.area + b.area
+                    mf = (a.motion_frac * a.area + b.motion_frac * b.area) / max(area, 1)
+                    items[i] = Blob(
+                        x0,
+                        y0,
+                        x1 - x0,
+                        y1 - y0,
+                        area,
+                        max(a.peak_z, b.peak_z),
+                        (a.mean_z * a.area + b.mean_z * b.area) / max(area, 1),
+                        mf,
+                        "warm_moving" if mf > 0.3 else "hotspot",
+                    )
+                    del items[j]
+                    changed = True
+                    break
+            if changed:
                 break
-        if not inside:
-            keep.append(b)
-    return keep
+    return items

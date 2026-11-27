@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import itertools
+from collections import deque
 from dataclasses import dataclass, field
 
 from .detector import Blob
@@ -16,12 +17,18 @@ def iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
     return inter / union if union > 0 else 0.0
 
 
+def centre(b: tuple[int, int, int, int]) -> tuple[float, float]:
+    return (b[0] + b[2] / 2, b[1] + b[3] / 2)
+
+
 @dataclass(frozen=True)
 class TrackerParams:
     iou_min: float = 0.2
     confirm_hits: int = 5
     confirm_window: int = 8
     max_misses: int = 15
+    reid_s: float = 3.0
+    history: int = 120
 
 
 @dataclass
@@ -35,27 +42,34 @@ class Track:
     hits: int = 1
     misses: int = 0
     confirmed: bool = False
+    confirmed_t: float | None = None
     peak_z: float = 0.0
     peak_bbox: tuple[int, int, int, int] = (0, 0, 0, 0)
     peak_t: float = 0.0
     labels: dict = field(default_factory=dict)
+    hist: deque = field(default_factory=lambda: deque(maxlen=120))
+    revived: int = 0
 
     @property
     def duration_s(self) -> float:
         return self.last_t - self.first_t
+
+    def displacement(self) -> float:
+        if len(self.hist) < 2:
+            return 0.0
+        x0, y0 = self.hist[0][2], self.hist[0][3]
+        return max(((h[2] - x0) ** 2 + (h[3] - y0) ** 2) ** 0.5 for h in self.hist)
 
 
 class Tracker:
     def __init__(self, params: TrackerParams = TrackerParams()):
         self.p = params
         self.tracks: dict[int, Track] = {}
+        self._ended: list[Track] = []
         self._ids = itertools.count(1)
 
     def update(self, blobs: list[Blob], t: float) -> tuple[list[Track], list[Track]]:
-        pairs = sorted(
-            ((iou(tr.bbox, b.bbox), tid, j) for tid, tr in self.tracks.items() for j, b in enumerate(blobs)),
-            reverse=True,
-        )
+        pairs = sorted(((iou(tr.bbox, b.bbox), tid, j) for tid, tr in self.tracks.items() for j, b in enumerate(blobs)), reverse=True)
         used_t, used_b = set(), set()
         for score, tid, j in pairs:
             if score < self.p.iou_min:
@@ -66,10 +80,22 @@ class Tracker:
             used_b.add(j)
             self._hit(self.tracks[tid], blobs[j], t)
 
+        self._ended = [tr for tr in self._ended if t - tr.last_t <= self.p.reid_s]
         for j, b in enumerate(blobs):
-            if j not in used_b:
-                tid = next(self._ids)
-                self.tracks[tid] = Track(tid, b.bbox, b.label, t, t, peak_z=b.peak_z, peak_bbox=b.bbox, peak_t=t, labels={b.label: 1})
+            if j in used_b:
+                continue
+            old = self._reid(b, t)
+            if old is not None:
+                old.misses = 0
+                old.revived += 1
+                self.tracks[old.track_id] = old
+                self._hit(old, b, t)
+                used_t.add(old.track_id)
+                continue
+            tid = next(self._ids)
+            tr = Track(tid, b.bbox, b.label, t, t, peak_z=b.peak_z, peak_bbox=b.bbox, peak_t=t, labels={b.label: 1})
+            tr.hist = deque([(t, b.mean_z, *centre(b.bbox))], maxlen=self.p.history)
+            self.tracks[tid] = tr
 
         confirmed, ended = [], []
         for tid in list(self.tracks):
@@ -78,13 +104,26 @@ class Tracker:
                 tr.misses += 1
                 tr.age += 1
             if not tr.confirmed and tr.hits >= self.p.confirm_hits and tr.age <= self.p.confirm_window + self.p.confirm_hits:
-                tr.confirmed = True
+                tr.confirmed, tr.confirmed_t = True, t
                 confirmed.append(tr)
             if tr.misses > self.p.max_misses or (not tr.confirmed and tr.age > self.p.confirm_window + self.p.confirm_hits):
                 if tr.confirmed:
                     ended.append(tr)
+                    self._ended.append(tr)
                 del self.tracks[tid]
         return confirmed, ended
+
+    def _reid(self, b: Blob, t: float) -> Track | None:
+        cb = centre(b.bbox)
+        best, best_d = None, None
+        for tr in self._ended:
+            ct = centre(tr.bbox)
+            d = ((cb[0] - ct[0]) ** 2 + (cb[1] - ct[1]) ** 2) ** 0.5
+            if d <= max(tr.bbox[2], tr.bbox[3], b.w, b.h) and (best_d is None or d < best_d):
+                best, best_d = tr, d
+        if best is not None:
+            self._ended.remove(best)
+        return best
 
     def _hit(self, tr: Track, b: Blob, t: float) -> None:
         tr.bbox, tr.last_t = b.bbox, t
@@ -93,5 +132,6 @@ class Tracker:
         tr.misses = 0
         tr.labels[b.label] = tr.labels.get(b.label, 0) + 1
         tr.label = max(tr.labels, key=tr.labels.get)
+        tr.hist.append((t, b.mean_z, *centre(b.bbox)))
         if b.peak_z > tr.peak_z:
             tr.peak_z, tr.peak_bbox, tr.peak_t = b.peak_z, b.bbox, t

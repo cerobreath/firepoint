@@ -137,3 +137,57 @@ def test_node_end_to_end_offline_then_sync(tmp_path):
         node.syncer.stop()
         srv.shutdown()
         node.outbox.close()
+
+
+def test_body_and_feet_become_one_object():
+    rng = np.random.default_rng(10)
+    det = ThermalDetector()
+    f = scene(rng)
+    f[100:300, 500:580] = 210
+    f[306:330, 505:525] = 200
+    f[306:330, 555:575] = 200
+    r = det.process(f)
+    assert len(r.blobs) == 1
+    b = r.blobs[0]
+    assert b.y <= 102 and b.y + b.h >= 326
+
+
+def _run_node(tmp_path, frames, **cfg_kw):
+    cfg = EdgeConfig(device_id="t", source="none", site=SiteConfig(50.0, 30.0), data_dir=tmp_path, **cfg_kw)
+    node = EdgeNode(cfg)
+    alerts = []
+    for i, f in enumerate(frames):
+        alerts += node.step(f, datetime.now(UTC), i * 0.1, keep_preview=False)
+    node.outbox.close()
+    return node, alerts
+
+
+def test_cooling_imprint_is_suppressed_but_stable_heat_alerts(tmp_path):
+    rng = np.random.default_rng(11)
+    cooling = []
+    for i in range(80):
+        f = scene(rng)
+        f[200:240, 300:360] = int(200 - 0.9 * i)
+        cooling.append(f)
+    node, alerts = _run_node(tmp_path / "a", cooling)
+    assert alerts == [] and node.suppressed_residual == 1
+
+    stable = []
+    for _ in range(80):
+        f = scene(rng)
+        f[200:240, 300:360] = 200
+        stable.append(f)
+    node, alerts = _run_node(tmp_path / "b", stable)
+    assert len(alerts) == 1 and alerts[0].attrs["verified"].startswith("static-stable")
+
+
+def test_occluded_track_keeps_identity():
+    rng = np.random.default_rng(12)
+    det, trk = ThermalDetector(), Tracker()
+    confirmed = []
+    for i in range(60):
+        hot = None if 20 <= i < 40 else (300, 200, 24)
+        c, _ = trk.update(det.process(scene(rng, hot=hot)).blobs, i * 0.1)
+        confirmed += c
+    assert len(confirmed) == 1
+    assert next(iter(trk.tracks.values())).revived == 1
