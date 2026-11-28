@@ -15,6 +15,7 @@ HEARTBEAT_PATH = "/api/v1/devices/heartbeat"
 
 
 def heartbeat_payload(status: dict) -> dict:
+    lan = {"preview_url": status["preview_url"]} if status.get("preview_url") else {}
     return {
         "device_id": status["device_id"],
         "version": status["version"],
@@ -35,6 +36,7 @@ def heartbeat_payload(status: dict) -> dict:
             "weak": status["suppressed_weak"],
             "ground_repeats": status["suppressed_ground_repeats"],
         },
+        **lan,
     }
 
 
@@ -48,9 +50,10 @@ class HeartbeatSender(threading.Thread):
         interval_s: float = HEARTBEAT_INTERVAL_S,
         max_backoff_s: float = 60.0,
         timeout_s: float = 5.0,
+        on_reply: Callable[[dict], None] | None = None,
     ):
         super().__init__(daemon=True, name="heartbeat")
-        self.status, self.interval_s, self.max_backoff_s = status, interval_s, max_backoff_s
+        self.status, self.interval_s, self.max_backoff_s, self.on_reply = status, interval_s, max_backoff_s, on_reply
         self.link = GroundLink((server or "").rstrip("/"), device_id, token, timeout_s)
         self._stopping = threading.Event()
         self._failures = 0
@@ -75,6 +78,8 @@ class HeartbeatSender(threading.Thread):
 
     def beat_once(self) -> None:
         body = json.dumps(heartbeat_payload(self.status()), default=str).encode()
-        self.link.post(HEARTBEAT_PATH, body)
+        reply = self.link.post(HEARTBEAT_PATH, body)
         self._failures = 0
         self.state.update(last_ok=datetime.now(UTC).isoformat(), last_error=None, sent=self.state["sent"] + 1)
+        if self.on_reply is not None and isinstance(reply, dict):
+            self.on_reply(reply)

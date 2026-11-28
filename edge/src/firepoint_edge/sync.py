@@ -36,7 +36,10 @@ class GroundLink:
             r.read()
 
     def post(self, path: str, body: bytes) -> dict:
-        req = urllib.request.Request(self.server + path, data=body, headers=self.headers(), method="POST")
+        return self.post_bytes(path, body, {})
+
+    def post_bytes(self, path: str, body: bytes, headers: dict[str, str]) -> dict:
+        req = urllib.request.Request(self.server + path, data=body, headers={**self.headers(), **headers}, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
                 return json.loads(r.read() or b"{}")

@@ -21,6 +21,7 @@ from . import __version__
 from .config import EdgeConfig
 from .detector import ThermalDetector
 from .heartbeat import HeartbeatSender
+from .live import FramePusher, PreviewFrame, preview_url
 from .locate import Locator, Placement
 from .pose import MavlinkPoseSource, PoseBuffer, PoseLog, load_pose_log
 from .store import Outbox
@@ -200,7 +201,9 @@ class EdgeNode:
         (cfg.data_dir / "crops").mkdir(parents=True, exist_ok=True)
         self.outbox = Outbox(cfg.data_dir / "outbox.sqlite")
         self.syncer = Syncer(self.outbox, cfg.server, cfg.device_id, cfg.token)
-        self.heartbeat = HeartbeatSender(self.status, cfg.server, cfg.device_id, cfg.token)
+        self.pusher = FramePusher(self.preview_frame, self.syncer.link)
+        self.heartbeat = HeartbeatSender(self.status, cfg.server, cfg.device_id, cfg.token, on_reply=self._on_heartbeat_reply)
+        self.preview_url = preview_url(cfg.preview_url, cfg.http_bind, cfg.http_port, cfg.server)
         self.lat = deque(maxlen=200)
         self.frames = 0
         self.processed = 0
@@ -208,6 +211,9 @@ class EdgeNode:
         self.last_frame_t = 0.0
         self.fps = 0.0
         self._preview: bytes | None = None
+        self._preview_seq = 0
+        self._preview_at: datetime | None = None
+        self._frame_utc: datetime | None = None
         self._plock = threading.Lock()
         self.source = Source(cfg.source, cfg.loop_file)
         self.regions: list[AlertRegion] = []
@@ -254,6 +260,7 @@ class EdgeNode:
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: self.stop.set())
         self.syncer.start()
+        self.pusher.start()
         self.heartbeat.start()
         self.start_pose_source()
         http = ThreadingHTTPServer((self.cfg.http_bind, self.cfg.http_port), self._handler())
@@ -280,6 +287,7 @@ class EdgeNode:
         finally:
             self.syncer.stop()
             self.heartbeat.stop()
+            self.pusher.stop()
             if self.pose_src is not None:
                 self.pose_src.stop_evt.set()
             if self.pose_log is not None:
@@ -290,6 +298,7 @@ class EdgeNode:
 
     def step(self, frame: np.ndarray, t_utc: datetime, t_mono: float, keep_preview: bool = True) -> list[Evidence]:
         t0 = time.perf_counter()
+        self._frame_utc = t_utc
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
         res = self.det.process(gray)
         if res.camera_shift > self.cfg.detector.cam_shift_px:
@@ -375,6 +384,17 @@ class EdgeNode:
             if ok:
                 with self._plock:
                     self._preview = jpg.tobytes()
+                    self._preview_seq += 1
+                    self._preview_at = self._frame_utc or datetime.now(UTC)
+
+    def preview_frame(self) -> PreviewFrame | None:
+        with self._plock:
+            if self._preview is None or self._preview_at is None:
+                return None
+            return PreviewFrame(self._preview, self._preview_at, self._preview_seq)
+
+    def _on_heartbeat_reply(self, reply: dict) -> None:
+        self.pusher.set_fps(reply.get("stream_fps", 0))
 
     def _settle_camera_move(self) -> None:
         dx, dy = self.camera_travel
@@ -554,6 +574,8 @@ class EdgeNode:
             "link": self._link(),
             "sync": self.syncer.state,
             "heartbeat": self.heartbeat.state,
+            "live": self.pusher.state,
+            "preview_url": self.preview_url,
             "site": {"lat": self.cfg.site.lat, "lon": self.cfg.site.lon, "uncertainty_m": self.cfg.site.uncertainty_m, "source": self.cfg.site.source},
             "platform": self.cfg.platform.kind,
             "placements": dict(self.locator.counts),
@@ -625,6 +647,9 @@ class EdgeNode:
             f"firepoint_edge_link_up {1 if s['link'] == 'up' else 0}",
             f"firepoint_edge_source_reconnects_total {s['source_reconnects']}",
             f"firepoint_edge_suppressed_ground_repeats_total {s['suppressed_ground_repeats']}",
+            f"firepoint_edge_live_requested_fps {s['live']['requested_fps']}",
+            f"firepoint_edge_live_frames_sent_total {s['live']['sent']}",
+            f"firepoint_edge_live_push_errors_total {s['live']['errors']}",
         ]
         lines += [f'firepoint_edge_placements_total{{source="{k}"}} {v}' for k, v in s["placements"].items()]
         if s["pose"] is not None:

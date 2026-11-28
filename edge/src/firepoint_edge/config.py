@@ -72,6 +72,7 @@ class EdgeConfig:
     target_fps: float = 10.0
     http_port: int = 8090
     http_bind: str = "0.0.0.0"
+    preview_url: str | None = None
     loop_file: bool = False
     alert_cooldown_s: float = 60.0
     verify_s: float = 3.0
@@ -121,6 +122,7 @@ def load(path: Path) -> EdgeConfig:
         "target_fps",
         "http_port",
         "http_bind",
+        "preview_url",
         "loop_file",
         "alert_cooldown_s",
         "verify_s",
@@ -158,6 +160,7 @@ def load(path: Path) -> EdgeConfig:
         target_fps=float(raw.get("target_fps", 10.0)),
         http_port=int(raw.get("http_port", 8090)),
         http_bind=str(raw.get("http_bind", "0.0.0.0")),
+        preview_url=raw.get("preview_url") or None,
         loop_file=bool(raw.get("loop_file", False)),
         alert_cooldown_s=float(raw.get("alert_cooldown_s", 60.0)),
         verify_s=float(raw.get("verify_s", 3.0)),
