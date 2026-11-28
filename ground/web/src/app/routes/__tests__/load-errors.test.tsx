@@ -53,7 +53,7 @@ afterEach(() => {
 })
 
 describe.each<Failure>(["server error", "malformed payload"])(
-  "load errors on a %s",
+  "load-error in queue, list, detail, sensors and audit on a %s",
   (failure) => {
     it("the queue says the detections could not be loaded and retries", async () => {
       failOnce("*/api/v1/candidates", failure)

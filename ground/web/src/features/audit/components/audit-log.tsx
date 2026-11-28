@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react"
 
-import { LoadError } from "@/components/load-error"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useReviews } from "@/lib/api/reviews/get-reviews"
@@ -16,6 +15,7 @@ import {
 } from "../utils/audit-entries"
 
 import { type AuditRow, AuditTable } from "./audit-table"
+import { LoadError } from "./load-error"
 import { VerifyIntegrity } from "./verify-integrity"
 
 export const AT_TOP_TOLERANCE_PX = 4

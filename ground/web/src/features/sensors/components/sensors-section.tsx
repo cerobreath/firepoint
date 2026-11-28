@@ -1,6 +1,6 @@
 import { type ReactNode, useId } from "react"
 
-import { LoadError } from "@/components/load-error"
+import { LoadError } from "./load-error"
 
 type SensorsSectionProps = {
   title: string

@@ -1,7 +1,6 @@
 import { m } from "framer-motion"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
-import { LoadError } from "@/components/load-error"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { QueueFilter } from "@/config/paths"
@@ -18,6 +17,7 @@ import {
 } from "../utils/queue-entries"
 import { queueRowVariants } from "../utils/queue-motion"
 
+import { LoadError } from "./load-error"
 import { QueueRow } from "./queue-row"
 
 const AGE_REFRESH_MS = 60_000
