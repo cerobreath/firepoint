@@ -383,3 +383,49 @@ def test_reid_requires_similar_size_and_contrast(blob, revived):
     trk = _tracker_with_ended_track()
     trk.update([blob], 2.7)
     assert (1 in trk.tracks) is revived
+
+
+def _moving_alerts(alerts):
+    return [a for a in alerts if a.attrs["verified"] == "moving"]
+
+
+def test_person_passing_a_warm_patch_alerts_once(tmp_path):
+    rng = np.random.default_rng(40)
+    frames = []
+    for i in range(130):
+        f = scene(rng)
+        f[170:190, 330:362] = 110
+        _person(f, 560 - 4 * i, 152)
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    assert len(_moving_alerts(alerts)) == 1, [(a.attrs["track_id"], a.attrs["bbox_xywh"]) for a in alerts]
+
+
+def test_two_people_separating_alert_once_each(tmp_path):
+    rng = np.random.default_rng(41)
+    frames = []
+    for i in range(100):
+        f = scene(rng)
+        _person(f, 40 + 5 * i, 150)
+        _person(f, 76 + 5 * i, 150 + max(0, 3 * (i - 40)) if i < 90 else 300)
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    assert len(_moving_alerts(alerts)) == 2, [(a.attrs["track_id"], a.attrs["bbox_xywh"]) for a in alerts]
+
+
+def test_fire_next_to_a_person_is_reported_and_the_person_alerts_once(tmp_path):
+    rng = np.random.default_rng(42)
+    fire_x = 40 + 6 * 45 + 34
+    frames = []
+    for i in range(125):
+        f = scene(rng)
+        _person(f, 40 + 6 * min(i, 45) - 6 * max(0, i - 75), 200)
+        if i >= 55:
+            f[240:280, fire_x : fire_x + 36] = min(240, 180 + (i - 55))
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    fire = [a for a in alerts if a.attrs["verified"] != "moving"]
+    assert len(_moving_alerts(alerts)) == 1, [(a.attrs["track_id"], a.attrs["bbox_xywh"]) for a in _moving_alerts(alerts)]
+    assert len(fire) == 1
+    x, _y, w, _h = fire[0].attrs["bbox_xywh"]
+    assert x <= fire_x and x + w >= fire_x + 36

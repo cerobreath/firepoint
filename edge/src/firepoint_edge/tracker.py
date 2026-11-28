@@ -19,6 +19,12 @@ def iou(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
     return inter / union if union > 0 else 0.0
 
 
+def overlap_of_smaller(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> float:
+    ix = max(0, min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1]))
+    return ix * iy / max(min(a[2] * a[3], b[2] * b[3]), 1)
+
+
 def centre(b: tuple[int, int, int, int]) -> tuple[float, float]:
     return (b[0] + b[2] / 2, b[1] + b[3] / 2)
 
@@ -32,6 +38,7 @@ class TrackerParams:
     reid_s: float = 3.0
     size_ratio: float = 0.5
     reid_contrast_ratio: float = 0.5
+    parent_overlap: float = 0.6
     history: int = 120
 
 
@@ -61,6 +68,7 @@ class Track:
     labels: dict = field(default_factory=dict)
     hist: deque[Observation] = field(default_factory=lambda: deque(maxlen=120))
     revived: int = 0
+    parents: tuple[int, ...] = ()
 
     @property
     def duration_s(self) -> float:
@@ -101,6 +109,7 @@ class Tracker:
             self._hit(self.tracks[tid], blobs[j], t)
 
         self._ended = [tr for tr in self._ended if t - tr.last_t <= self.p.reid_s]
+        lost_this_frame = [tr for tid, tr in self.tracks.items() if tid not in used_t and tr.confirmed and tr.misses == 0]
         for j, b in enumerate(blobs):
             if j in used_b:
                 continue
@@ -113,7 +122,8 @@ class Tracker:
                 used_t.add(old.track_id)
                 continue
             tid = next(self._ids)
-            tr = Track(tid, b.bbox, b.label, t, t, peak_z=b.peak_z, peak_bbox=b.bbox, peak_t=t, labels={b.label: 1})
+            parents = tuple(p.track_id for p in lost_this_frame if overlap_of_smaller(p.bbox, b.bbox) >= self.p.parent_overlap)
+            tr = Track(tid, b.bbox, b.label, t, t, peak_z=b.peak_z, peak_bbox=b.bbox, peak_t=t, labels={b.label: 1}, parents=parents)
             tr.hist = deque([Observation(t, b.mean_z, *centre(b.bbox), b.peak_z)], maxlen=self.p.history)
             self.tracks[tid] = tr
 

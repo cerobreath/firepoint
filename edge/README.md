@@ -38,6 +38,10 @@ and DDE sharpens edges (intel `f272add2`). Pixel values are not temperatures. Th
 6. Tracker: IoU with a size gate (no identity switch onto a smaller imprint), N-of-M confirmation,
    re-identification within 3 s gated on similar size and peak contrast (a new object appearing where a
    track ended gets its own track), 60 s alert cooldown per image region, operator ignore zones.
+   Merges and splits: when a track loses its blob because it merged with a nearby warm object or split
+   off from it, the new track born there inherits the "already alerted mover" identity (a split passes
+   one per fragment, largest first; a merge carries all). A moving fragment that carries it is not
+   alerted again; static fragments (a fire left behind) are judged by the rules below.
 7. Decisions per confirmed track:
    - moving -> alert, unless it is a **reflection**: weaker (<0.6 of a brighter track) and motion-locked
      to it, mirror allowed (LWIR glass/mirror reflections are specular: Liu & Vondrick 2023);

@@ -195,6 +195,8 @@ class EdgeNode:
         self.suppressed_residual = 0
         self.suppressed_weak = 0
         self.suppressed_reflection = 0
+        self.suppressed_continuation = 0
+        self.mover_identities: dict[int, int] = {}
         self.occupancy: list[tuple] = []
         self.dropped_transient = 0
         self.pending: dict[int, tuple[Track, float]] = {}
@@ -275,11 +277,13 @@ class EdgeNode:
             self.trk = Tracker(self.cfg.tracker)
             self.pending.clear()
             self.weak_watch.clear()
+            self.mover_identities.clear()
             self.regions.clear()
             self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
             return []
         blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
         confirmed, _ended = self.trk.update(blobs, t_mono)
+        self._inherit_mover_identities(t_mono)
         for tr in self.trk.tracks.values():
             if tr.confirmed:
                 for r in self.regions:
@@ -302,6 +306,11 @@ class EdgeNode:
                     self.dropped_transient += 1
                 continue
             if tr.displacement() > self.cfg.static_px:
+                if self.mover_identities.get(tid):
+                    del self.pending[tid]
+                    self.suppressed_continuation += 1
+                    log.info("track=%d continues an already alerted mover after a merge or split", tid)
+                    continue
                 verdict = self._reflection_verdict(tr, t_mono, since)
                 if verdict == "wait":
                     continue
@@ -332,6 +341,19 @@ class EdgeNode:
             if ok:
                 with self._plock:
                     self._preview = jpg.tobytes()
+
+    def _inherit_mover_identities(self, t_mono: float) -> None:
+        self.mover_identities = {tid: n for tid, n in self.mover_identities.items() if n and (tid in self.trk.tracks or self.trk.is_revivable(tid))}
+        born = [tr for tr in self.trk.tracks.values() if tr.first_t == t_mono and tr.parents]
+        for child in sorted(born, key=lambda tr: tr.bbox[2] * tr.bbox[3], reverse=True):
+            area = child.bbox[2] * child.bbox[3]
+            for pid in child.parents:
+                parent, available = self.trk.tracks.get(pid), self.mover_identities.get(pid, 0)
+                if parent is None or not available:
+                    continue
+                taken = available if area > parent.bbox[2] * parent.bbox[3] else 1
+                self.mover_identities[pid] = available - taken
+                self.mover_identities[child.track_id] = self.mover_identities.get(child.track_id, 0) + taken
 
     def _rearm_strengthened(self, t_mono: float) -> None:
         for tid, tr in list(self.weak_watch.items()):
@@ -367,6 +389,8 @@ class EdgeNode:
             self.suppressed_weak += 1
             self.weak_watch[tr.track_id] = tr
             return []
+        if verified == "moving":
+            self.mover_identities[tr.track_id] = max(self.mover_identities.get(tr.track_id, 0), 1)
         hit = next((r for r in self.regions if _near(tr.bbox, r[0])), None)
         if hit is not None:
             hit[1] = t_mono
@@ -425,6 +449,7 @@ class EdgeNode:
             "suppressed_residual_heat": self.suppressed_residual,
             "suppressed_weak": self.suppressed_weak,
             "suppressed_reflection": self.suppressed_reflection,
+            "suppressed_continuation": self.suppressed_continuation,
             "dropped_transient": self.dropped_transient,
             "pending_verification": len(self.pending),
             "weak_watch": len(self.weak_watch),
