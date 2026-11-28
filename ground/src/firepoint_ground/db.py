@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import asyncpg
+
+from .audit import backfill_chain
 
 log = logging.getLogger(__name__)
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 _MIGRATION_LOCK = 0x46504D31
+
+MigrationStep = Callable[[asyncpg.Connection], Awaitable[object]]
+PYTHON_STEPS: dict[str, MigrationStep] = {"005_audit_chain.sql": backfill_chain}
 
 
 async def _init_conn(conn: asyncpg.Connection) -> None:
@@ -41,6 +47,8 @@ async def migrate(dsn: str, directory: Path | None = None) -> list[str]:
                 continue
             async with conn.transaction():
                 await conn.execute(f.read_text())
+                if step := PYTHON_STEPS.get(f.name):
+                    await step(conn)
                 await conn.execute("INSERT INTO schema_migrations(version) VALUES ($1)", f.name)
             applied_now.append(f.name)
             log.info("migration applied", extra={"version": f.name})

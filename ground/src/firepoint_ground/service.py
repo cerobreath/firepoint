@@ -13,7 +13,7 @@ from shapely.geometry import shape
 
 from firepoint_eo.contract import SCHEMA_VERSION, Evidence, Sensor, stable_id
 
-from . import bus
+from . import audit, bus
 from .schemas import BatchReply, ImportReply, ReviewOut
 from .storage import ObjectStore
 
@@ -298,7 +298,7 @@ async def get_candidate(pool: asyncpg.Pool, store: ObjectStore, key: str) -> dic
         if r is None:
             raise NotFoundError(key)
         ev = await _evidence_for(conn, store, [key])
-        hist = await conn.fetch("SELECT from_status, to_status, actor, note, at FROM review_actions WHERE candidate_key = $1::uuid ORDER BY at, id", key)
+        hist = await conn.fetch("SELECT from_status, to_status, actor, note, at FROM review_actions WHERE candidate_key = $1::uuid ORDER BY seq", key)
     f = _feature(r, ev.get(key, []))
     f["properties"]["reviews"] = [{**dict(h), "at": _iso(h["at"])} for h in hist]
     return f
@@ -319,20 +319,14 @@ async def review(pool: asyncpg.Pool, key: str, new_status: str, note: str | None
             key,
             new_status,
         )
-        await conn.execute(
-            "INSERT INTO review_actions(candidate_key, from_status, to_status, actor, note) VALUES ($1::uuid, $2, $3, $4, $5)",
-            key,
-            cur["status"],
-            new_status,
-            actor,
-            note,
-        )
+        audit_entry = await audit.append_review(conn, candidate_key=key, from_status=cur["status"], to_status=new_status, actor=actor, note=note)
         await bus.enqueue(
             conn,
             bus.CANDIDATE_REVIEWED,
             {"candidate_key": key, "from": cur["status"], "to": new_status, "actor": actor, "revision": r["revision"]},
             msg_id=f"rv:{key}:{r['revision']}",
         )
+    audit.announce_head(audit_entry)
     REVIEWS.labels(new_status).inc()
     return ReviewOut(candidate_key=key, status=new_status, revision=r["revision"], status_changed_at=r["status_changed_at"])
 

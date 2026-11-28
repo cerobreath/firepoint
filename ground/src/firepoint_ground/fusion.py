@@ -14,7 +14,7 @@ from firepoint_eo.contract import Evidence, InspectionCandidate
 from firepoint_eo.fusion import FusionParams, fuse
 from firepoint_eo.sites import Site
 
-from . import bus
+from . import audit, bus
 from .identity import Persisted, assign
 from .mc import MCParams, simulate
 from .surface import SurfaceParams, cell_area_m2, cell_polygon_wkt
@@ -33,6 +33,7 @@ MC_SECONDS = Histogram("fp_mc_seconds", "Monte Carlo robustness run time", bucke
 MC_RUNS = Counter("fp_mc_runs_total", "Monte Carlo runs", ["outcome"])
 
 _FUSION_LOCK = 0x46504655
+REOPEN_NOTE = "reopened: new evidence observed after the rejection"
 
 
 def _ts(s: str) -> datetime:
@@ -71,6 +72,7 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
 
         events: list[tuple[str, str, dict]] = []
         keys: list[str] = []
+        reopened_keys: list[str] = []
         counts = {"created": 0, "updated": 0, "unchanged": 0, "retired": 0, "reopened": 0}
         for cand, key in zip(fused, plan.keys, strict=True):
             members = [e.evidence_id for e in cand.evidence]
@@ -123,12 +125,7 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
                     new_status,
                 )
                 if reopened:
-                    await conn.execute(
-                        """INSERT INTO review_actions(candidate_key, from_status, to_status, actor, note)
-                           VALUES ($1::uuid, 'rejected', 'pending_review', 'system', $2)""",
-                        key,
-                        "reopened: new evidence observed after the rejection",
-                    )
+                    reopened_keys.append(key)
                     counts["reopened"] += 1
                 change = "updated"
             await conn.execute("DELETE FROM candidate_evidence WHERE candidate_key = $1::uuid", key)
@@ -148,10 +145,18 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
             counts["retired"] += 1
             events.append((bus.CANDIDATE_UPDATED, f"cr:{old}", {"candidate_key": old, "change": "retired", "superseded_by": survivor}))
 
+        audit_head = None
+        for key in reopened_keys:
+            audit_head = await audit.append_review(
+                conn, candidate_key=key, from_status="rejected", to_status="pending_review", actor="system", note=REOPEN_NOTE
+            )
+
         n_cells = await _write_surface(conn, evs, surface)
         events.append((bus.SURFACE_UPDATED, f"su:{time.time_ns()}", {"cells": n_cells, "res": surface.res}))
         await bus.enqueue_many(conn, events)
 
+    if audit_head is not None:
+        audit.announce_head(audit_head)
     for k, v in counts.items():
         if v:
             CANDIDATE_CHANGES.labels(k).inc(v)
