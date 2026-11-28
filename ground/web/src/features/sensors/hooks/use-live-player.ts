@@ -23,6 +23,8 @@ export type PlayerImage =
 
 const NODE_GONE = new Set<Device["state"]>(["offline", "revoked"])
 
+export type LivePlayerApi = ReturnType<typeof useLivePlayer>
+
 export function useLivePlayer(device: Device) {
   const deviceId = device.device_id
   const nodeGone = NODE_GONE.has(device.state)
@@ -97,6 +99,7 @@ export function useLivePlayer(device: Device) {
   return {
     state,
     source,
+    frameAt: status.data?.last_frame_at ?? null,
     image,
     paused,
     canPause: !nodeGone,

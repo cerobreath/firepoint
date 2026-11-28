@@ -118,7 +118,7 @@ describe.each<Failure>(["server error", "malformed payload"])(
       renderApp("/sensors")
       const feeds = await screen.findByRole(
         "region",
-        { name: "Satellite feeds" },
+        { name: "Satellites" },
         COLD_ROUTE_TIMEOUT
       )
       const feedsAlert = await within(feeds).findByRole("alert")
@@ -135,7 +135,7 @@ describe.each<Failure>(["server error", "malformed payload"])(
         within(nodesAlert).getByRole("button", { name: "Try again" })
       )
       await waitFor(() =>
-        expect(within(feeds).getAllByRole("row").length).toBeGreaterThan(1)
+        expect(within(feeds).getAllByRole("listitem").length).toBeGreaterThan(0)
       )
       expect(
         await within(nodes).findByRole("list", { name: "Ground nodes" })

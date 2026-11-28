@@ -70,8 +70,8 @@ export function playerState(inputs: PlayerInputs): PlayerState {
 
 export const SOURCE_LABEL: Record<LiveSource, string> = {
   probing: "Checking the local network…",
-  direct: "Direct, local network",
-  relay: "Relayed via ground station",
+  direct: "Direct",
+  relay: "Via ground station",
 }
 
 export function formatStreamLatency(ms: number | null) {

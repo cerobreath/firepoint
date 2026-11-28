@@ -1,4 +1,3 @@
-import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { createDevice, createFeed } from "@/testing/data-generators"
@@ -31,14 +30,18 @@ const section = (name: string) =>
   screen.findByRole("region", { name }, COLD_ROUTE_TIMEOUT)
 
 const feedRows = async () => {
-  const feeds = await section("Satellite feeds")
-  await waitFor(() =>
-    expect(within(feeds).getAllByRole("row").length).toBeGreaterThan(1)
+  const feeds = await screen.findByRole(
+    "list",
+    { name: "Satellite feeds" },
+    COLD_ROUTE_TIMEOUT
   )
-  return within(feeds).getAllByRole("row").slice(1)
+  await waitFor(() =>
+    expect(within(feeds).getAllByRole("listitem").length).toBeGreaterThan(0)
+  )
+  return within(feeds).getAllByRole("listitem")
 }
 
-const nodeRow = async (label: string) =>
+const nodeTile = async (label: string) =>
   within(
     await screen.findByRole(
       "list",
@@ -47,23 +50,21 @@ const nodeRow = async (label: string) =>
     )
   ).getByRole("listitem", { name: label })
 
-describe("sensors-page: satellite-feeds, sensor-glyph", () => {
-  it("lists each feed with an absolute last observation, count and state", async () => {
+describe("sensors-page: satellite-feeds, sensor-glyph, sensors-section", () => {
+  it("lists each feed with its absolute last observation and state", async () => {
     renderApp("/sensors")
     const [radar, optical, thermal] = await feedRows()
-    expect(radar).toHaveTextContent("Sentinel-1 radar28 Nov 05:02 UTC14OK")
-    expect(optical).toHaveTextContent("Sentinel-2 optical28 Nov 03:02 UTC9OK")
+    expect(radar).toHaveTextContent("Sentinel-1 radar28 Nov 05:02 UTC, OK")
+    expect(optical).toHaveTextContent("Sentinel-2 optical28 Nov 03:02 UTC, OK")
     expect(thermal).toHaveTextContent(
-      "Sentinel-3 thermal25 Nov 15:02 UTC13Overdue"
+      "Sentinel-3 thermal25 Nov 15:02 UTC, Overdue"
     )
-    expect(
-      screen.getByText(
-        "Detections, not scenes: a quiet sky produces no observations."
-      )
-    ).toBeInTheDocument()
+    expect(within(thermal).getByText("25 Nov 15:02 UTC")).toHaveClass(
+      "text-stale-label"
+    )
   })
 
-  it("says Unknown for a feed that has never been seen", async () => {
+  it("says None yet for a feed that has never been seen", async () => {
     resetDb({
       feeds: [
         createFeed({ sensor: "sentinel-1" }),
@@ -77,19 +78,38 @@ describe("sensors-page: satellite-feeds, sensor-glyph", () => {
     })
     renderApp("/sensors")
     const [radar, optical] = await feedRows()
-    expect(radar).toHaveTextContent(/OK$/)
-    expect(optical).toHaveTextContent("Sentinel-2 opticalNone yet0Unknown")
+    expect(radar).toHaveTextContent(/, OK$/)
+    expect(optical).toHaveTextContent("Sentinel-2 opticalNone yet, Unknown")
+  })
+
+  it("does not repeat relative feed ages from the global bar", async () => {
+    resetDb({
+      feeds: [
+        createFeed({
+          sensor: "sentinel-1",
+          last_observed_at: new Date(NOW - 10 * HOUR_MS).toISOString(),
+        }),
+      ],
+    })
+    renderApp("/sensors")
+    const [radar] = await feedRows()
+    expect(radar).toHaveTextContent("28 Nov 05:02 UTC")
+    expect(radar).not.toHaveTextContent("10 h")
   })
 })
 
-describe("sensors-page: ground-nodes, sensors-section", () => {
-  it("shows report age, 24 h detections and OK for an online node", async () => {
+describe("sensors-page: node-tiles", () => {
+  it("shows report age, frame rate, queue and 24 h flags for an online node", async () => {
     renderApp("/sensors")
-    const row = await nodeRow("Bench rig, Chernihiv")
-    expect(row).toHaveTextContent("fp-edge-01")
-    expect(row).toHaveTextContent("Last report4 s ago")
-    expect(row).toHaveTextContent("12detections in 24 h")
-    expect(row).toHaveTextContent("OK")
+    const tile = await nodeTile("Bench rig, Chernihiv")
+    expect(tile).toHaveTextContent("fp-edge-01")
+    expect(tile).toHaveTextContent("Last report4 s")
+    expect(tile).toHaveTextContent("Frame rate8.7 fps")
+    expect(tile).toHaveTextContent("Queue0")
+    expect(tile).toHaveTextContent("Flagged, 24 h12")
+    expect(
+      await screen.findByText("1 of 1 live", {}, COLD_ROUTE_TIMEOUT)
+    ).toBeInTheDocument()
   })
 
   it("falls back to the last evidence time when the node never sent a heartbeat", async () => {
@@ -105,19 +125,41 @@ describe("sensors-page: ground-nodes, sensors-section", () => {
       ],
     })
     renderApp("/sensors")
-    const row = await nodeRow("Roof mast")
-    expect(row).toHaveTextContent("Last report14 min ago")
-    expect(row).toHaveTextContent("1detection in 24 h")
+    const tile = await nodeTile("Roof mast")
+    expect(tile).toHaveTextContent("Last report14 min")
+    expect(tile).toHaveTextContent("Flagged, 24 h1")
   })
 
-  it.each([
-    ["degraded", "Degraded"],
-    ["offline", "Offline"],
-    ["revoked", "Revoked"],
-  ] as const)("writes the %s state as text", async (state, text) => {
-    resetDb({ devices: [createDevice({ label: "Roof mast", state })] })
+  it("marks an offline node and its silent report age", async () => {
+    resetDb({
+      devices: [createDevice({ label: "Roof mast", state: "offline" })],
+    })
     renderApp("/sensors")
-    expect(await nodeRow("Roof mast")).toHaveTextContent(text)
+    const tile = await nodeTile("Roof mast")
+    expect(await within(tile).findByText(/^Offline/)).toBeInTheDocument()
+    expect(within(tile).getByText("Last report").nextSibling).toHaveClass(
+      "text-stale-label"
+    )
+  })
+
+  it("writes Revoked as text and shows no picture", async () => {
+    resetDb({
+      devices: [createDevice({ label: "Roof mast", state: "revoked" })],
+    })
+    renderApp("/sensors")
+    const tile = await nodeTile("Roof mast")
+    expect(tile).toHaveTextContent("Revoked")
+    expect(within(tile).queryByRole("img")).not.toBeInTheDocument()
+  })
+
+  it("keeps diagnostics from a viewer", async () => {
+    renderApp("/sensors", { as: "nobody" })
+    db.session = entraViewer
+    const tile = await nodeTile("Bench rig, Chernihiv")
+    await waitFor(() =>
+      expect(within(tile).queryByText("Frame rate")).not.toBeInTheDocument()
+    )
+    expect(tile).toHaveTextContent("Last report4 s")
   })
 
   it("says so when no node is registered", async () => {
@@ -125,97 +167,6 @@ describe("sensors-page: ground-nodes, sensors-section", () => {
     renderApp("/sensors")
     expect(
       await screen.findByText("No ground nodes registered.")
-    ).toBeInTheDocument()
-  })
-})
-
-describe("sensors-page: node-diagnostics-pane", () => {
-  it("opens the pane from the row, keeps the node in the URL and closes it again", async () => {
-    const { router } = renderApp("/sensors")
-    const row = await nodeRow("Bench rig, Chernihiv")
-    await userEvent.click(
-      within(row).getByRole("button", { name: "Show diagnostics" })
-    )
-    const pane = await screen.findByRole("complementary", {
-      name: "Diagnostics for fp-edge-01",
-    })
-    expect(router.state.location.search).toBe("?node=fp-edge-01")
-    expect(pane).toHaveTextContent("Frame rate8.7 fps")
-    expect(pane).toHaveTextContent("Latency p95212 ms")
-    expect(pane).toHaveTextContent("LinkUp")
-    expect(pane).toHaveTextContent("Queue0 pending")
-    expect(pane).toHaveTextContent("Camera moves2")
-    expect(pane).toHaveTextContent("Active tracks1")
-    expect(pane).toHaveTextContent("Repeats41")
-    expect(pane).toHaveTextContent("Residual heat6")
-    expect(pane).toHaveTextContent("Reflections3")
-    expect(pane).toHaveTextContent("PositionFixed site, ±25 m")
-    expect(pane).toHaveTextContent("From the node's heartbeat 4 s ago.")
-
-    await userEvent.click(
-      within(row).getByRole("button", { name: "Hide diagnostics" })
-    )
-    await waitFor(() => expect(router.state.location.search).toBe(""))
-    await waitFor(() =>
-      expect(screen.queryByRole("complementary")).not.toBeInTheDocument()
-    )
-  })
-
-  it("restores the pane from the URL and closes it with the close button", async () => {
-    const { router } = renderApp("/sensors?node=fp-edge-01")
-    const pane = await screen.findByRole("complementary", {
-      name: "Diagnostics for fp-edge-01",
-    })
-    await userEvent.click(
-      within(pane).getByRole("button", { name: "Close diagnostics" })
-    )
-    await waitFor(() => expect(router.state.location.search).toBe(""))
-  })
-
-  it("closes the pane with Esc", async () => {
-    const { router } = renderApp("/sensors?node=fp-edge-01")
-    await screen.findByRole("complementary", {
-      name: "Diagnostics for fp-edge-01",
-    })
-    await userEvent.keyboard("{Escape}")
-    await waitFor(() => expect(router.state.location.search).toBe(""))
-  })
-
-  it("flags a down link", async () => {
-    const [device] = db.devices
-    resetDb({
-      devices: [
-        {
-          ...device,
-          status: device.status ? { ...device.status, link: "down" } : null,
-        },
-      ],
-    })
-    renderApp("/sensors?node=fp-edge-01")
-    expect(
-      await screen.findByRole("complementary", {
-        name: "Diagnostics for fp-edge-01",
-      })
-    ).toHaveTextContent("LinkDown")
-  })
-
-  it("tells a viewer that diagnostics are for operators", async () => {
-    renderApp("/sensors?node=fp-edge-01", { as: "nobody" })
-    db.session = entraViewer
-    const pane = await screen.findByRole("complementary", {
-      name: "Diagnostics for fp-edge-01",
-    })
-    expect(
-      await within(pane).findByText("Diagnostics are available to operators.")
-    ).toBeInTheDocument()
-    expect(within(pane).queryByText("Frame rate")).not.toBeInTheDocument()
-  })
-
-  it("says when an operator's node has not reported diagnostics", async () => {
-    resetDb({ devices: [createDevice({ status: null })] })
-    renderApp("/sensors?node=fp-edge-01")
-    expect(
-      await screen.findByText("This node has not reported diagnostics yet.")
     ).toBeInTheDocument()
   })
 })
@@ -259,19 +210,32 @@ describe("sensors-page: pipeline-status", () => {
   })
 })
 
-describe("sensors-page: satellite-feeds age source", () => {
-  it("does not repeat relative feed ages on the page", async () => {
+describe("sensors-page: coverage-timeline", () => {
+  it("draws a lane per satellite and node and marks an overdue feed as silent", async () => {
+    renderApp("/sensors")
+    const coverage = await section("Last 7 days")
+    for (const lane of ["Sentinel-1", "Sentinel-2", "Sentinel-3", "fp-edge-01"])
+      expect(await within(coverage).findByText(lane)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(within(coverage).getAllByTitle("Silent")).toHaveLength(1)
+    )
+  })
+
+  it("marks an offline node as silent since its last report", async () => {
     resetDb({
-      feeds: [
-        createFeed({
-          sensor: "sentinel-1",
-          last_observed_at: new Date(NOW - 10 * HOUR_MS).toISOString(),
+      devices: [
+        createDevice({
+          label: "Roof mast",
+          state: "offline",
+          last_heartbeat_at: new Date(NOW - 3 * HOUR_MS).toISOString(),
         }),
       ],
+      feeds: [createFeed({ sensor: "sentinel-1" })],
     })
     renderApp("/sensors")
-    const [radar] = await feedRows()
-    expect(radar).toHaveTextContent("28 Nov 05:02 UTC")
-    expect(radar).not.toHaveTextContent("10 h")
+    const coverage = await section("Last 7 days")
+    await waitFor(() =>
+      expect(within(coverage).getAllByTitle("Silent")).toHaveLength(1)
+    )
   })
 })

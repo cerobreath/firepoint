@@ -1,58 +1,20 @@
-import { AnimatePresence } from "framer-motion"
-
-import { useKeyBindings } from "@/hooks/use-key-bindings"
-import { useDevices } from "@/lib/api/devices/get-devices"
-import { KEYMAP } from "@/lib/keymap"
-
-import { useSelectedNode } from "../hooks/use-selected-node"
-
-import { GroundNodes } from "./ground-nodes"
-import { NodeDiagnosticsPane } from "./node-diagnostics-pane"
+import { CoverageTimeline } from "./coverage-timeline"
+import { NodeTiles } from "./node-tiles"
 import { PipelineStatus } from "./pipeline-status"
 import { SatelliteFeeds } from "./satellite-feeds"
-import { SectionDivider } from "./sensors-section"
 
 export function SensorsPage() {
-  const { selectedNodeId, selectNode, toggleNode } = useSelectedNode()
-  const devices = useDevices()
-  const selectedDevice =
-    devices.data?.find((device) => device.device_id === selectedNodeId) ?? null
-
-  useKeyBindings(
-    [
-      {
-        keys: KEYMAP.closePane,
-        run: () => selectNode(null),
-        whileTyping: true,
-      },
-    ],
-    selectedNodeId !== null
-  )
-
   return (
-    <div className="flex h-full bg-surface-0">
-      <div className="min-w-0 flex-1 overflow-y-auto">
-        <div className="max-w-[1072px] px-8 py-8">
-          <h1 className="sr-only">Sensors</h1>
+    <div className="h-full overflow-y-auto bg-surface-0">
+      <h1 className="sr-only">Sensors</h1>
+      <div className="grid gap-x-6 px-4 pb-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,26rem)]">
+        <NodeTiles className="pb-6" />
+        <div className="flex flex-col gap-6 border-hairline pb-6 lg:border-l lg:pl-6">
           <SatelliteFeeds />
-          <SectionDivider />
-          <GroundNodes
-            selectedNodeId={selectedDevice?.device_id ?? null}
-            onToggleDiagnostics={toggleNode}
-          />
-          <SectionDivider />
           <PipelineStatus />
         </div>
+        <CoverageTimeline className="-mx-4 border-t border-hairline px-4 sm:-mx-6 sm:px-6 lg:col-span-2" />
       </div>
-      <AnimatePresence initial={false}>
-        {selectedDevice && (
-          <NodeDiagnosticsPane
-            key={selectedDevice.device_id}
-            device={selectedDevice}
-            onClose={() => selectNode(null)}
-          />
-        )}
-      </AnimatePresence>
     </div>
   )
 }

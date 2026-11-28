@@ -2,105 +2,146 @@ import type { ReactNode } from "react"
 
 import { useNow } from "@/hooks/use-now"
 import { useWhoami } from "@/lib/api/auth/get-whoami"
+import { cn } from "@/lib/utils"
 import type { Device, DeviceDiagnostics } from "@/types/api"
-import { formatAge } from "@/utils/format-time"
 
+import { useNodeHistory } from "../hooks/use-node-history"
+import type { NodeSample } from "../stores/node-history"
 import {
   formatFrameRate,
   formatLatency,
-  formatErrorRadius,
-  formatPositionSource,
-  formatQueue,
   linkReading,
   syncReading,
 } from "../utils/sensor-format"
 
-import { DiagnosticSpec } from "./diagnostic-spec"
 import { ReadingValue } from "./sensor-glyph"
+import { Sparkline } from "./sparkline"
 
-function TelemetryGroup({
-  title,
+const SPARK_WINDOW_MS = 5 * 60_000
+
+function Row({
+  label,
+  trend,
   children,
 }: {
-  title: string
+  label: string
+  trend?: ReactNode
   children: ReactNode
 }) {
   return (
-    <div className="border-b border-hairline py-4 last:border-b-0">
-      <h3 className="mb-3 text-[15px] leading-[18px] font-bold text-text-1">
-        {title}
-      </h3>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-4">{children}</dl>
+    <div className="flex h-9 items-center gap-3 border-b border-hairline/60">
+      <dt className="w-[7.5rem] shrink-0 text-[13px] leading-4 text-text-2">
+        {label}
+      </dt>
+      <dd className="flex min-w-0 flex-1 items-center gap-3 text-[15px] leading-[18px] text-text-1">
+        <span aria-hidden className="min-w-0 flex-1">
+          {trend}
+        </span>
+        <span className="shrink-0">{children}</span>
+      </dd>
     </div>
   )
 }
 
-function Readings({ status }: { status: DeviceDiagnostics }) {
+const series = (
+  samples: readonly NodeSample[],
+  pick: (sample: NodeSample) => number | null
+) =>
+  samples.flatMap((sample) => {
+    const value = pick(sample)
+    return value === null ? [] : [{ at: sample.at, value }]
+  })
+
+function Readings({
+  status,
+  samples,
+  now,
+}: {
+  status: DeviceDiagnostics
+  samples: readonly NodeSample[]
+  now: number
+}) {
+  const window = { from: now - SPARK_WINDOW_MS, to: now }
+  const recent = samples.filter((sample) => sample.at >= window.from)
   return (
     <>
-      <TelemetryGroup title="Detector">
-        <DiagnosticSpec label="Frame rate">
+      <dl>
+        <Row
+          label="Frame rate"
+          trend={
+            <Sparkline
+              values={series(recent, (sample) => sample.fps)}
+              window={window}
+              min={0}
+              className="w-full"
+            />
+          }
+        >
           {formatFrameRate(status.fps)}
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Latency p95">
+        </Row>
+        <Row
+          label="Latency p95"
+          trend={
+            <Sparkline
+              values={series(recent, (sample) => sample.latencyMs)}
+              window={window}
+              min={0}
+              className="w-full"
+            />
+          }
+        >
           {formatLatency(status.latency_ms_p95)}
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Active tracks">
-          {status.active_tracks}
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Camera moves">
-          {status.camera_moves}
-        </DiagnosticSpec>
-      </TelemetryGroup>
-      <TelemetryGroup title="Link">
-        <DiagnosticSpec label="Link">
+        </Row>
+        <Row label="Tracks">{status.active_tracks}</Row>
+        <Row label="Link">
           <ReadingValue reading={linkReading(status.link)} />
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Sync">
+        </Row>
+        <Row label="Sync">
           <ReadingValue reading={syncReading(status.sync_online)} />
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Queue">
-          {formatQueue(status.queue_pending)}
-        </DiagnosticSpec>
-      </TelemetryGroup>
-      <TelemetryGroup title="Suppressed">
-        <DiagnosticSpec label="Repeats">
-          {status.suppressed.repeats}
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Residual heat">
-          {status.suppressed.residual_heat}
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Reflections">
-          {status.suppressed.reflection}
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Weak">{status.suppressed.weak}</DiagnosticSpec>
-      </TelemetryGroup>
-      <TelemetryGroup title="Position">
-        <DiagnosticSpec label="Error radius">
-          {formatErrorRadius(status.site)}
-        </DiagnosticSpec>
-        <DiagnosticSpec label="Source">
-          {formatPositionSource(status.site)}
-        </DiagnosticSpec>
-      </TelemetryGroup>
+        </Row>
+        <Row label="Queue">
+          <ReadingValue
+            reading={{
+              text: String(status.queue_pending),
+              abnormal: status.queue_pending > 0 && status.link !== "up",
+            }}
+          />
+        </Row>
+      </dl>
+      <h3 className="mt-6 mb-1 text-[13px] leading-4 text-text-2">
+        Suppressed, 24 h
+      </h3>
+      <dl>
+        <Row label="Repeats">{status.suppressed.repeats}</Row>
+        <Row label="Residual heat">{status.suppressed.residual_heat}</Row>
+        <Row label="Reflections">{status.suppressed.reflection}</Row>
+        <Row label="Weak">{status.suppressed.weak}</Row>
+      </dl>
     </>
   )
 }
 
 function TelemetryNote({ children }: { children: ReactNode }) {
-  return <p className="pt-4 text-[13px] leading-4 text-text-2">{children}</p>
+  return <p className="text-[13px] leading-4 text-text-2">{children}</p>
 }
 
-export function LiveTelemetry({ device }: { device: Device }) {
+export function LiveTelemetry({
+  device,
+  className,
+}: {
+  device: Device
+  className?: string
+}) {
   const whoami = useWhoami()
-  const now = useNow()
+  const now = useNow(5000)
+  const samples = useNodeHistory(device.device_id)
   const canSeeDiagnostics = whoami.data?.can_review === true
   const status = device.status
 
   return (
     <aside
       aria-label={`Telemetry for ${device.device_id}`}
-      className="flex flex-col"
+      className={cn("px-4 py-3", className)}
     >
       {!canSeeDiagnostics && (
         <TelemetryNote>Diagnostics are available to operators.</TelemetryNote>
@@ -111,15 +152,7 @@ export function LiveTelemetry({ device }: { device: Device }) {
         </TelemetryNote>
       )}
       {canSeeDiagnostics && status && (
-        <>
-          <Readings status={status} />
-          {device.last_heartbeat_at && (
-            <TelemetryNote>
-              From the node's heartbeat{" "}
-              {formatAge(now - Date.parse(device.last_heartbeat_at))} ago.
-            </TelemetryNote>
-          )}
-        </>
+        <Readings status={status} samples={samples} now={now} />
       )}
     </aside>
   )

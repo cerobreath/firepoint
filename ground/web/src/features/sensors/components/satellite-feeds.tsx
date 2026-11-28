@@ -1,59 +1,36 @@
 import { Skeleton } from "@/components/ui/skeleton"
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table"
 import { useFeeds } from "@/lib/api/feeds/get-feeds"
 import type { Feed } from "@/types/api"
 
 import { useDelayedFlag } from "../hooks/use-delayed-flag"
 import { FEED_NAME, FEED_STATE, formatObservedAt } from "../utils/sensor-format"
 
-import { FeedGlyph, StateText } from "./sensor-glyph"
+import { FeedGlyph, ReadingValue } from "./sensor-glyph"
 import { SectionLoadError, SensorsSection } from "./sensors-section"
 
-const HEAD_CLASS =
-  "h-auto px-0 pb-2 text-[13px] leading-4 font-normal text-text-2"
-const ROW_CLASS = "h-10 border-hairline hover:bg-transparent"
-const CELL_CLASS = "p-0 text-[15px] leading-[18px] text-text-1"
-const SKELETON_ROWS = 3
+export const ROW_CLASS =
+  "flex h-9 items-center gap-3 border-b border-hairline/60 text-[15px] leading-[18px]"
 
 function FeedRow({ feed }: { feed: Feed }) {
+  const reading = FEED_STATE[feed.state]
+  const observed = feed.last_observed_at
+    ? formatObservedAt(feed.last_observed_at)
+    : "None yet"
   return (
-    <TableRow className={ROW_CLASS}>
-      <TableCell className={CELL_CLASS}>
-        <span className="flex items-center gap-2">
-          <FeedGlyph sensor={feed.sensor} />
-          {FEED_NAME[feed.sensor]}
-        </span>
-      </TableCell>
-      <TableCell className={CELL_CLASS}>
-        {feed.last_observed_at
-          ? formatObservedAt(feed.last_observed_at)
-          : "None yet"}
-      </TableCell>
-      <TableCell className={CELL_CLASS}>
-        {feed.observations_in_window}
-      </TableCell>
-      <TableCell className={CELL_CLASS}>
-        <StateText reading={FEED_STATE[feed.state]} />
-      </TableCell>
-    </TableRow>
+    <li aria-label={FEED_NAME[feed.sensor]} className={ROW_CLASS}>
+      <FeedGlyph sensor={feed.sensor} />
+      <span className="min-w-0 flex-1 truncate text-text-1">
+        {FEED_NAME[feed.sensor]}
+      </span>
+      <span className="shrink-0 text-right">
+        <ReadingValue
+          reading={{ text: observed, abnormal: reading.abnormal }}
+          normalClassName="text-text-1"
+        />
+        <span className="sr-only">, {reading.text}</span>
+      </span>
+    </li>
   )
-}
-
-function SkeletonRows() {
-  return Array.from({ length: SKELETON_ROWS }, (_, index) => (
-    <TableRow key={index} className={ROW_CLASS}>
-      <TableCell colSpan={4} className="p-0">
-        <Skeleton className="h-[18px] w-[480px] rounded-[2px] bg-surface-2" />
-      </TableCell>
-    </TableRow>
-  ))
 }
 
 export function SatelliteFeeds() {
@@ -61,38 +38,30 @@ export function SatelliteFeeds() {
   const showSkeleton = useDelayedFlag(feeds.isPending)
 
   return (
-    <SensorsSection title="Satellite feeds">
+    <SensorsSection
+      title="Satellites"
+      aside={
+        <span className="text-[13px] leading-4 text-text-2">
+          Last observation
+        </span>
+      }
+    >
       {feeds.isError && !feeds.data ? (
         <SectionLoadError onRetry={() => void feeds.refetch()}>
           Feed status could not be loaded.
         </SectionLoadError>
       ) : (
-        <Table className="mt-[21px] table-fixed">
-          <TableHeader className="[&_tr]:border-hairline">
-            <TableRow className="border-hairline hover:bg-transparent">
-              <TableHead className={`w-[280px] ${HEAD_CLASS}`}>
-                Sensor
-              </TableHead>
-              <TableHead className={`w-[240px] ${HEAD_CLASS}`}>
-                Last observation
-              </TableHead>
-              <TableHead className={`w-[200px] ${HEAD_CLASS}`}>
-                Observations in window
-              </TableHead>
-              <TableHead className={HEAD_CLASS}>State</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody className="[&_tr:last-child]:border-b">
-            {feeds.data?.map((feed) => (
-              <FeedRow key={feed.sensor} feed={feed} />
-            ))}
-            {showSkeleton && <SkeletonRows />}
-          </TableBody>
-        </Table>
+        <ul aria-label="Satellite feeds">
+          {feeds.data?.map((feed) => (
+            <FeedRow key={feed.sensor} feed={feed} />
+          ))}
+          {showSkeleton && (
+            <li className={ROW_CLASS}>
+              <Skeleton className="h-[18px] w-full rounded-[2px] bg-surface-2" />
+            </li>
+          )}
+        </ul>
       )}
-      <p className="mt-3 text-[13px] leading-4 text-text-2">
-        Detections, not scenes: a quiet sky produces no observations.
-      </p>
     </SensorsSection>
   )
 }

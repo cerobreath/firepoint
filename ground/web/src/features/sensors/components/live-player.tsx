@@ -6,22 +6,21 @@ import {
   Play,
   type LucideIcon,
 } from "lucide-react"
+import type { Ref } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
-import { useKeyBindings } from "@/hooks/use-key-bindings"
 import { KEYMAP } from "@/lib/keymap"
 import { keysLabel, type Keys } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import type { Device } from "@/types/api"
+import { formatAge, formatUtcClock } from "@/utils/format-time"
 
-import { useFullscreen } from "../hooks/use-fullscreen"
-import { type PlayerImage, useLivePlayer } from "../hooks/use-live-player"
+import type { LivePlayerApi, PlayerImage } from "../hooks/use-live-player"
 import {
   canDecodeFramesOffscreen,
   useMjpegCanvas,
 } from "../hooks/use-mjpeg-canvas"
-import { useSnapshot } from "../hooks/use-snapshot"
 import {
   isDimmed,
   type PlayerState,
@@ -30,7 +29,7 @@ import {
   stateHeadline,
 } from "../utils/live-view"
 
-import { StaleTriangle } from "./sensor-glyph"
+import { LiveDot, StaleTriangle } from "./sensor-glyph"
 
 const ABNORMAL: ReadonlySet<PlayerState["kind"]> = new Set([
   "stalled",
@@ -38,15 +37,12 @@ const ABNORMAL: ReadonlySet<PlayerState["kind"]> = new Set([
   "unavailable",
 ])
 
-const BUTTONS_IGNORE_SPACE = 'button, [role="button"], [role="link"], a'
-
-export type LivePlayerLayout = "pane" | "page"
+const isAbnormal = (state: PlayerState) => ABNORMAL.has(state.kind)
 
 function StateMarker({ state }: { state: PlayerState }) {
-  if (state.kind === "live")
-    return <span aria-hidden className="size-2 shrink-0 rounded-full bg-live" />
-  if (ABNORMAL.has(state.kind)) return <StaleTriangle />
-  return <span aria-hidden className="size-2 shrink-0" />
+  if (state.kind === "live") return <LiveDot />
+  if (isAbnormal(state)) return <StaleTriangle />
+  return null
 }
 
 const frameClassName = (dimmed: boolean) =>
@@ -124,12 +120,202 @@ function FrameImage({
   )
 }
 
+const HUD_PLATE =
+  "absolute flex items-center gap-2 bg-surface-0/75 px-2.5 py-1.5 text-[13px] leading-4 text-text-1"
+
+function FrameCorners() {
+  return (
+    <svg
+      aria-hidden
+      className="pointer-events-none absolute inset-3 size-[calc(100%-1.5rem)] text-ops-chalk"
+      preserveAspectRatio="none"
+      viewBox="0 0 100 100"
+    >
+      <path
+        d="M0 6V0H6M94 0H100V6M100 94V100H94M6 100H0V94"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        vectorEffect="non-scaling-stroke"
+      />
+    </svg>
+  )
+}
+
+function IntensityScale() {
+  return (
+    <span className={cn(HUD_PLATE, "top-6 right-6")}>
+      <span
+        aria-hidden
+        className="h-2 w-16 bg-linear-to-r from-[#141414] to-[#f0f0f0]"
+      />
+      <span className="text-text-2">not °C</span>
+    </span>
+  )
+}
+
+const frameClock = (iso: string | null | undefined) =>
+  iso ? formatUtcClock(Date.parse(iso)) : null
+
+const formatSite = (site: NonNullable<Device["status"]>["site"]) =>
+  site
+    ? `${site.lat.toFixed(4)}, ${site.lon.toFixed(4)} ±${Math.round(site.uncertainty_m)} m`
+    : null
+
+function StatePlate({ state, now }: { state: PlayerState; now: number }) {
+  if (state.kind === "live") return null
+  const abnormal = isAbnormal(state)
+  return (
+    <div className="absolute inset-0 flex items-center justify-center p-6">
+      <div
+        className={cn(
+          "flex max-w-[22rem] flex-col gap-1 rounded-[2px] border bg-surface-0/90 px-4 py-3",
+          abnormal ? "border-stale" : "border-hairline-strong"
+        )}
+      >
+        <p
+          className={cn(
+            "flex items-center gap-2 text-[17px] leading-[22px] font-bold",
+            abnormal ? "text-stale-label" : "text-text-1"
+          )}
+        >
+          <StateMarker state={state} />
+          {stateHeadline(state)}
+        </p>
+        <p className="text-[13px] leading-4 text-text-2">
+          {stateDetail(state, now)}
+        </p>
+      </div>
+    </div>
+  )
+}
+
+type LiveStageProps = {
+  device: Device
+  player: LivePlayerApi
+  variant: "page" | "tile"
+  stageRef?: Ref<HTMLDivElement>
+  fullscreen?: boolean
+  className?: string
+}
+
+export function LiveStage({
+  device,
+  player,
+  variant,
+  stageRef,
+  fullscreen = false,
+  className,
+}: LiveStageProps) {
+  const { state, image, now } = player
+  const site = formatSite(device.status?.site)
+  const clock = frameClock(player.frameAt)
+  return (
+    <div
+      ref={stageRef}
+      className={cn(
+        "relative overflow-hidden bg-black",
+        fullscreen ? "size-full" : "aspect-[5/4]",
+        className
+      )}
+    >
+      <FrameImage
+        image={image}
+        alt={
+          image.kind === "still"
+            ? `Last frame from ${device.device_id}`
+            : `Live view from ${device.device_id}`
+        }
+        dimmed={isDimmed(state)}
+        onLoad={player.onStreamLoad}
+        onError={player.onStreamError}
+      />
+      {variant === "page" && (
+        <>
+          <FrameCorners />
+          {clock && state.kind !== "offline" && (
+            <span className={cn(HUD_PLATE, "top-6 left-6")}>{clock}</span>
+          )}
+          <IntensityScale />
+          {site && (
+            <span className={cn(HUD_PLATE, "bottom-6 left-6")}>{site}</span>
+          )}
+          <StatePlate state={state} now={now} />
+        </>
+      )}
+      {variant === "tile" && <TileStateBadge state={state} now={now} />}
+    </div>
+  )
+}
+
+function TileStateBadge({ state, now }: { state: PlayerState; now: number }) {
+  const abnormal = isAbnormal(state)
+  const text =
+    state.kind === "offline" && state.lastFrameAt
+      ? `Offline ${formatAge(now - Date.parse(state.lastFrameAt))}`
+      : state.kind === "offline"
+        ? "Offline"
+        : stateHeadline(state)
+  return (
+    <span
+      className={cn(
+        HUD_PLATE,
+        "top-3 left-3 text-[15px] leading-[18px] font-bold",
+        abnormal && "text-stale-label"
+      )}
+    >
+      <StateMarker state={state} />
+      {text}
+    </span>
+  )
+}
+
+export function LiveStateLine({
+  player,
+  className,
+}: {
+  player: LivePlayerApi
+  className?: string
+}) {
+  const { state, now } = player
+  const headline =
+    state.kind === "live"
+      ? stateHeadline(state)
+      : state.kind === "offline"
+        ? "Offline"
+        : null
+  const detail = state.kind === "live" ? stateDetail(state, now) : null
+  const source = state.kind === "offline" ? null : SOURCE_LABEL[player.source]
+  const caption = [detail, source].filter(Boolean).join(" · ")
+  return (
+    <p
+      aria-live="polite"
+      className={cn(
+        "flex min-w-0 items-center gap-2 text-[15px] leading-[18px]",
+        className
+      )}
+    >
+      <StateMarker state={state} />
+      {headline && (
+        <span
+          className={cn(
+            "shrink-0 font-bold",
+            isAbnormal(state) ? "text-stale-label" : "text-text-1"
+          )}
+        >
+          {headline}
+        </span>
+      )}
+      {caption && <span className="truncate text-text-2">{caption}</span>}
+    </p>
+  )
+}
+
 type ControlProps = {
   icon: LucideIcon
   label: string
   text: string
   keys: Keys
-  layout: LivePlayerLayout
   disabled?: boolean
   onClick: () => void
 }
@@ -139,7 +325,6 @@ function Control({
   label,
   text,
   keys,
-  layout,
   disabled,
   onClick,
 }: ControlProps) {
@@ -151,13 +336,13 @@ function Control({
       aria-keyshortcuts={shortcut}
       disabled={disabled}
       onClick={onClick}
-      className="h-7 gap-1.5 rounded-[2px] border border-hairline-strong px-2 text-[13px] leading-4 text-text-1 hover:bg-surface-3 dark:hover:bg-surface-3"
+      className="h-8 flex-1 gap-2 rounded-[2px] border border-hairline-strong px-3 text-[13px] leading-4 text-text-1 hover:bg-surface-3 sm:flex-none dark:hover:bg-surface-3 pointer-coarse:h-[var(--touch-target)]"
     >
       <Icon className="size-3.5" strokeWidth={1.5} />
-      {layout === "page" && <span>{text}</span>}
+      <span>{text}</span>
       <Kbd
         aria-hidden
-        className="h-4 min-w-4 rounded-[2px] border border-hairline bg-transparent px-1 text-xs font-normal text-text-2"
+        className="h-4 min-w-4 rounded-[2px] border border-hairline bg-transparent px-1 text-xs font-normal text-text-2 pointer-coarse:hidden"
       >
         {shortcut}
       </Kbd>
@@ -165,134 +350,48 @@ function Control({
   )
 }
 
-const frameMessage = (state: PlayerState, image: PlayerImage, now: number) =>
-  image.kind === "none" || state.kind === "no-frames"
-    ? stateDetail(state, now)
-    : null
-
-type LivePlayerProps = {
-  device: Device
-  layout: LivePlayerLayout
+type LiveControlsProps = {
+  player: LivePlayerApi
+  canSnapshot: boolean
+  onSnapshot: () => void
+  fullscreen: { active: boolean; supported: boolean; toggle: () => void }
   className?: string
 }
 
-export function LivePlayer({ device, layout, className }: LivePlayerProps) {
-  const player = useLivePlayer(device)
-  const {
-    ref: fullscreenRef,
-    active: isFullscreen,
-    supported: canFullscreen,
-    toggle: toggleFullscreen,
-  } = useFullscreen<HTMLElement>()
-  const snapshot = useSnapshot(device.device_id)
-  const { state, image, now } = player
-  const message = frameMessage(state, image, now)
-  const detail = message === null ? stateDetail(state, now) : null
-  const showSource = state.kind !== "offline"
-  const canSnapshot = player.hasFrame && !snapshot.saving
-  const caption = [detail, showSource ? SOURCE_LABEL[player.source] : null]
-    .filter(Boolean)
-    .join(" · ")
-
-  useKeyBindings([
-    {
-      keys: KEYMAP.fullScreen,
-      run: toggleFullscreen,
-      when: () => canFullscreen,
-    },
-    {
-      keys: KEYMAP.pauseLive,
-      run: player.togglePause,
-      when: () => player.canPause,
-      ignoreInside: BUTTONS_IGNORE_SPACE,
-    },
-    {
-      keys: KEYMAP.snapshot,
-      run: () => void snapshot.save(),
-      when: () => canSnapshot,
-    },
-  ])
-
+export function LiveControls({
+  player,
+  canSnapshot,
+  onSnapshot,
+  fullscreen,
+  className,
+}: LiveControlsProps) {
   return (
-    <section
-      ref={fullscreenRef}
-      aria-label={`Live view, ${device.device_id}`}
-      className={cn(
-        "flex flex-col border border-hairline bg-surface-1",
-        isFullscreen && "h-full border-0 bg-black",
-        className
-      )}
-    >
-      <div
-        className={cn(
-          "relative w-full overflow-hidden bg-black",
-          isFullscreen ? "min-h-0 flex-1" : "aspect-video"
-        )}
-      >
-        <FrameImage
-          image={image}
-          alt={
-            image.kind === "still"
-              ? `Last frame from ${device.device_id}`
-              : `Live view from ${device.device_id}`
-          }
-          dimmed={isDimmed(state)}
-          onLoad={player.onStreamLoad}
-          onError={player.onStreamError}
+    <div className={cn("flex items-center gap-2", className)}>
+      <Control
+        icon={player.paused ? Play : Pause}
+        label={player.paused ? "Resume live view" : "Pause live view"}
+        text={player.paused ? "Resume" : "Pause"}
+        keys={KEYMAP.pauseLive}
+        disabled={!player.canPause}
+        onClick={player.togglePause}
+      />
+      <Control
+        icon={ImageDown}
+        label="Save snapshot"
+        text="Snapshot"
+        keys={KEYMAP.snapshot}
+        disabled={!canSnapshot}
+        onClick={onSnapshot}
+      />
+      {fullscreen.supported && (
+        <Control
+          icon={fullscreen.active ? Minimize2 : Maximize2}
+          label={fullscreen.active ? "Exit full screen" : "Full screen"}
+          text={fullscreen.active ? "Exit full screen" : "Full screen"}
+          keys={KEYMAP.fullScreen}
+          onClick={fullscreen.toggle}
         />
-        {message && (
-          <p className="absolute inset-0 flex items-center justify-center px-6 text-center text-[15px] leading-[18px] text-ops-muted">
-            {message}
-          </p>
-        )}
-      </div>
-      <div className="flex h-[60px] shrink-0 flex-col justify-center gap-1 border-t border-hairline bg-surface-1 px-3">
-        <div className="flex items-center justify-between gap-3">
-          <p
-            aria-live="polite"
-            className={cn(
-              "flex min-w-0 items-center gap-2 text-[15px] leading-[18px] font-bold",
-              ABNORMAL.has(state.kind) ? "text-stale-label" : "text-text-1"
-            )}
-          >
-            <StateMarker state={state} />
-            <span className="truncate">{stateHeadline(state)}</span>
-          </p>
-          <div className="flex shrink-0 items-center gap-1.5">
-            <Control
-              icon={player.paused ? Play : Pause}
-              label={player.paused ? "Resume live view" : "Pause live view"}
-              text={player.paused ? "Resume" : "Pause"}
-              keys={KEYMAP.pauseLive}
-              layout={layout}
-              disabled={!player.canPause}
-              onClick={player.togglePause}
-            />
-            <Control
-              icon={ImageDown}
-              label="Save snapshot"
-              text="Snapshot"
-              keys={KEYMAP.snapshot}
-              layout={layout}
-              disabled={!canSnapshot}
-              onClick={() => void snapshot.save()}
-            />
-            {canFullscreen && (
-              <Control
-                icon={isFullscreen ? Minimize2 : Maximize2}
-                label={isFullscreen ? "Exit full screen" : "Full screen"}
-                text={isFullscreen ? "Exit full screen" : "Full screen"}
-                keys={KEYMAP.fullScreen}
-                layout={layout}
-                onClick={toggleFullscreen}
-              />
-            )}
-          </div>
-        </div>
-        <p className="truncate pl-4 text-[13px] leading-4 text-text-2">
-          {caption}
-        </p>
-      </div>
-    </section>
+      )}
+    </div>
   )
 }

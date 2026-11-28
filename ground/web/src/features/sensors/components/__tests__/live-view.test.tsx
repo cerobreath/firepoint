@@ -7,7 +7,7 @@ import {
   createThermalEvidence,
 } from "@/testing/data-generators"
 import { installFakeEventSource } from "@/testing/mocks/event-source"
-import { db, resetDb } from "@/testing/mocks/handlers"
+import { db, entraViewer, resetDb } from "@/testing/mocks/handlers"
 import { kyivDevices } from "@/testing/mocks/kyiv-fixtures"
 import {
   fireEvent,
@@ -136,7 +136,7 @@ describe("live-player: player states", () => {
     const view = await player()
     expect(await within(view).findByText("Live")).toBeInTheDocument()
     expect(
-      within(view).getByText("400 ms · 4.0 fps · Relayed via ground station")
+      within(view).getByText("400 ms · 4.0 fps · Via ground station")
     ).toBeInTheDocument()
     expect(streamImage()?.getAttribute("src")).toMatch(
       /\/api\/v1\/devices\/fp-edge-01\/live\.mjpg$/
@@ -167,9 +167,7 @@ describe("live-player: player states", () => {
       await within(view).findByText("Stalled 5 s", {}, NEXT_TICK)
     ).toBeInTheDocument()
     expect(
-      within(view).getByText(
-        "No new frame from the node · Relayed via ground station"
-      )
+      within(view).getByText("No new frame from the node")
     ).toBeInTheDocument()
     expect(streamImage()).toHaveClass("opacity-40")
   })
@@ -334,9 +332,7 @@ describe("live-player: direct or relayed", () => {
     fireEvent.load(image)
     expect(await within(view).findByText("Live")).toBeInTheDocument()
     expect(
-      within(view).getByText(
-        "Latency not measured · 8.7 fps · Direct, local network"
-      )
+      within(view).getByText("Latency not measured · 8.7 fps · Direct")
     ).toBeInTheDocument()
   })
 
@@ -346,7 +342,7 @@ describe("live-player: direct or relayed", () => {
     renderApp(CAMERA_URL)
     const view = await player()
     expect(
-      await within(view).findByText(/Relayed via ground station$/)
+      await within(view).findByText(/Via ground station$/)
     ).toBeInTheDocument()
     expect(streamImage()?.getAttribute("src")).toMatch(/live\.mjpg$/)
   })
@@ -366,7 +362,38 @@ describe("live-player: direct or relayed", () => {
   })
 })
 
-describe("camera-page: live-telemetry, recent-detections", () => {
+describe("camera-page: live-telemetry, recent-detections, activity-timeline", () => {
+  it("draws the last 30 minutes with the node's flags on their own lane", async () => {
+    resetDb({
+      devices: db.devices,
+      streams: db.streams,
+      candidates: [
+        createCandidate({
+          candidate_key: "c-recent",
+          evidence: [
+            createThermalEvidence({
+              evidence_id: "ev-recent",
+              observed_at: isoAt(-5 * 60_000),
+            }),
+          ],
+        }),
+      ],
+    })
+    renderApp(CAMERA_URL)
+    const timeline = await screen.findByRole(
+      "region",
+      { name: "Last 30 min" },
+      COLD_ROUTE
+    )
+    for (const lane of ["Link", "Frame rate", "Flagged", "Camera moved"])
+      expect(within(timeline).getByText(lane)).toBeInTheDocument()
+    const flagged = within(timeline).getByText("Flagged").nextElementSibling
+    await waitFor(() =>
+      expect(flagged?.querySelectorAll("svg")).toHaveLength(1)
+    )
+    expect(within(timeline).getByText("now")).toBeInTheDocument()
+  })
+
   it("lists the node's telemetry next to the player", async () => {
     renderApp(CAMERA_URL)
     const telemetry = await screen.findByRole(
@@ -377,12 +404,12 @@ describe("camera-page: live-telemetry, recent-detections", () => {
     for (const [label, value] of [
       ["Frame rate", "8.7 fps"],
       ["Latency p95", "212 ms"],
-      ["Active tracks", "1"],
-      ["Queue", "0 pending"],
-      ["Camera moves", "2"],
+      ["Tracks", "1"],
+      ["Link", "Up"],
+      ["Sync", "Online"],
+      ["Queue", "0"],
+      ["Repeats", "41"],
       ["Residual heat", "6"],
-      ["Error radius", "±25 m"],
-      ["Source", "Manual"],
     ])
       expect(within(telemetry).getByText(label).nextSibling).toHaveTextContent(
         value
@@ -390,6 +417,53 @@ describe("camera-page: live-telemetry, recent-detections", () => {
     expect(
       screen.getByRole("heading", { level: 1, name: "Bench rig, Chernihiv" })
     ).toBeInTheDocument()
+    expect(
+      within(await player()).getByText("51.4982, 31.2893 ±25 m")
+    ).toBeInTheDocument()
+  })
+
+  it("tells a viewer that diagnostics are for operators", async () => {
+    renderApp(CAMERA_URL, { as: "nobody" })
+    db.session = entraViewer
+    const telemetry = await screen.findByRole(
+      "complementary",
+      { name: "Telemetry for fp-edge-01" },
+      COLD_ROUTE
+    )
+    expect(
+      await within(telemetry).findByText(
+        "Diagnostics are available to operators."
+      )
+    ).toBeInTheDocument()
+    expect(within(telemetry).queryByText("Frame rate")).not.toBeInTheDocument()
+  })
+
+  it("marks a node with queued events and a down link in amber", async () => {
+    const [node] = kyivDevices(NOW)
+    resetDb({
+      devices: [
+        {
+          ...node,
+          status: node.status && {
+            ...node.status,
+            link: "down",
+            queue_pending: 23,
+          },
+        },
+      ],
+      streams: db.streams,
+    })
+    renderApp(CAMERA_URL)
+    const telemetry = await screen.findByRole(
+      "complementary",
+      { name: "Telemetry for fp-edge-01" },
+      COLD_ROUTE
+    )
+    expect(within(telemetry).getByText("Queue").nextSibling).toHaveTextContent(
+      "23"
+    )
+    expect(within(telemetry).getByText("23")).toHaveClass("text-stale-label")
+    expect(within(telemetry).getByText("Down")).toHaveClass("text-stale-label")
   })
 
   it("shows this node's thermal detections, opens crops in the lightbox and links to the map", async () => {
@@ -452,8 +526,8 @@ describe("camera-page: live-telemetry, recent-detections", () => {
   })
 })
 
-describe("ground-nodes, node-diagnostics-pane: live-view-block, diagnostic-spec", () => {
-  it("opens the camera view from the ground node row", async () => {
+describe("node-tiles: opening the camera view", () => {
+  it("opens the camera view from the node tile", async () => {
     const { router } = renderApp("/sensors")
     await userEvent.click(
       await screen.findByRole(
@@ -461,16 +535,6 @@ describe("ground-nodes, node-diagnostics-pane: live-view-block, diagnostic-spec"
         { name: "Live view, Bench rig, Chernihiv" },
         COLD_ROUTE
       )
-    )
-    await waitFor(() => expect(router.state.location.pathname).toBe(CAMERA_URL))
-  })
-
-  it("plays the node in the diagnostics pane with a link to the camera view", async () => {
-    const { router } = renderApp("/sensors?node=fp-edge-01")
-    const view = await player()
-    expect(await within(view).findByText("Live")).toBeInTheDocument()
-    await userEvent.click(
-      screen.getByRole("link", { name: "Open camera view" })
     )
     await waitFor(() => expect(router.state.location.pathname).toBe(CAMERA_URL))
   })

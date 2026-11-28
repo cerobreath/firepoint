@@ -116,6 +116,22 @@
   --radius: 2px;
 }
 
+:root {
+  --touch-target: 28px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --touch-target: 84px;
+  }
+}
+
+@media (pointer: coarse) and (max-width: 640px) {
+  :root {
+    --touch-target: 91px;
+  }
+}
+
 .dark {
   --surface-0: #12110d;
   --surface-1: #1b1a14;

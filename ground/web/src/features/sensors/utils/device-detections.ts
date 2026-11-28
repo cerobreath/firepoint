@@ -1,4 +1,4 @@
-import type { Candidate, Evidence } from "@/types/api"
+import type { Candidate, Evidence, ReviewStatus } from "@/types/api"
 import { isGround } from "@/utils/ground-evidence"
 
 export const RECENT_DETECTIONS_LIMIT = 8
@@ -7,6 +7,8 @@ export type DeviceDetection = {
   evidence: Evidence
   candidateKey: string
   rank: number
+  status: ReviewStatus
+  siteName: string | null
 }
 
 export function recentDeviceDetections(
@@ -25,6 +27,8 @@ export function recentDeviceDetections(
         evidence,
         candidateKey: candidate.properties.candidate_key,
         rank: candidate.properties.rank,
+        status: candidate.properties.status,
+        siteName: candidate.properties.nearest_site?.name ?? null,
       })
     }
   return detections
