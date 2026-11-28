@@ -76,7 +76,15 @@ def replay(cfg: EdgeConfig, out: Path | None, pose_offset_s: float = 0.0) -> int
         alerts += node.step(frame, t0 + timedelta(seconds=ts), ts, keep_preview=False)
         if out is not None:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-            img = annotate(gray, list(node.trk.tracks.values()), cfg.target_fps, node.lat[-1], "replay")
+            img = annotate(
+                gray,
+                list(node.trk.tracks.values()),
+                cfg.target_fps,
+                node.lat[-1],
+                "replay",
+                corridors=cfg.corridors,
+                obstructions=node.obstruction.active if node.obstruction is not None else [],
+            )
             if writer is None:
                 out.parent.mkdir(parents=True, exist_ok=True)
                 writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), cfg.target_fps, (img.shape[1], img.shape[0]))
@@ -92,9 +100,13 @@ def replay(cfg: EdgeConfig, out: Path | None, pose_offset_s: float = 0.0) -> int
         "latency_ms_p95": round(lat[int(len(lat) * 0.95)], 2) if lat else None,
         "alerts": [
             {
-                "track": e.attrs["track_id"],
-                "label": e.attrs["label"],
-                "z": e.magnitude,
+                "kind": str(e.kind),
+                "track": e.attrs.get("track_id"),
+                "label": e.attrs.get("label", e.attrs.get("corridor_name")),
+                "corridor_id": e.attrs.get("corridor_id"),
+                "magnitude": e.magnitude,
+                "magnitude_unit": e.magnitude_unit,
+                "z": e.magnitude if e.magnitude_unit == "z" else None,
                 "conf": e.confidence,
                 "bbox": e.attrs["bbox_xywh"],
                 "position": [round(e.centroid[1], 6), round(e.centroid[0], 6)],

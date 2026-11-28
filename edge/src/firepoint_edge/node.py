@@ -23,6 +23,7 @@ from .detector import ThermalDetector
 from .heartbeat import HeartbeatSender
 from .live import FramePusher, PreviewFrame, preview_url
 from .locate import Locator, Placement
+from .obstruction import Obstruction, ObstructionDetector, annotate_obstructions
 from .pose import MavlinkPoseSource, PoseBuffer, PoseLog, load_pose_log
 from .store import Outbox
 from .sync import Syncer
@@ -173,13 +174,55 @@ def make_evidence(
     )
 
 
-def annotate(frame: np.ndarray, tracks: list[Track], fps: float, lat_ms: float, link: str, banner: str | None = None) -> np.ndarray:
+def make_obstruction_evidence(event: Obstruction, cfg: EdgeConfig, frame_shape: tuple[int, int], t_utc: datetime, crop_path: str | None) -> Evidence:
+    corridor = event.corridor
+    return Evidence(
+        kind=EvidenceKind.ACCESS_OBSTRUCTION,
+        sensor=Sensor.THERMAL_GROUND,
+        observed_at=t_utc.isoformat(),
+        geometry={"type": "Point", "coordinates": [corridor.lon, corridor.lat]},
+        centroid=(corridor.lon, corridor.lat),
+        position_uncertainty_m=corridor.position_uncertainty_m,
+        confidence=event.confidence,
+        magnitude=event.persistence_s,
+        magnitude_unit="s",
+        scene_ids=(f"{cfg.device_id}/corridor/{corridor.id}/{event.event_id}",),
+        attrs={
+            "device_id": cfg.device_id,
+            "corridor_id": corridor.id,
+            "corridor_name": corridor.name,
+            "site_name": corridor.site_name,
+            "position_source": corridor.position_source,
+            "relative_only": True,
+            "bbox_xywh": list(event.bbox),
+            "frame_wh": [frame_shape[1], frame_shape[0]],
+            "area_px": event.area_px,
+            "persistence_s": event.persistence_s,
+            "method": "dual-foreground (Porikli 2008)",
+            "latched": True,
+            "note": "non-radiometric camera; cold objects (debris, parked vehicles) may fade",
+            "crop": Path(crop_path).name if crop_path else None,
+        },
+    )
+
+
+def annotate(
+    frame: np.ndarray,
+    tracks: list[Track],
+    fps: float,
+    lat_ms: float,
+    link: str,
+    banner: str | None = None,
+    corridors: tuple = (),
+    obstructions: list[Obstruction] | None = None,
+) -> np.ndarray:
     img = cv2.applyColorMap(frame, cv2.COLORMAP_INFERNO) if frame.ndim == 2 else frame.copy()
     for tr in tracks:
         x, y, w, h = tr.bbox
         col = (0, 255, 0) if tr.confirmed else (0, 200, 255)
         cv2.rectangle(img, (x, y), (x + w, y + h), col, 2)
         cv2.putText(img, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}", (x, max(12, y - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
+    annotate_obstructions(img, corridors, obstructions or [])
     cv2.putText(
         img, f"{fps:4.1f} fps  {lat_ms:5.1f} ms  link:{link}  RELATIVE, not degC", (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA
     )
@@ -229,6 +272,7 @@ class EdgeNode:
         self.cfg = cfg
         self.stop = threading.Event()
         self.det = ThermalDetector(cfg.detector)
+        self.obstruction = ObstructionDetector(cfg.corridors, cfg.obstruction) if cfg.corridors else None
         self.trk = Tracker(cfg.tracker)
         (cfg.data_dir / "crops").mkdir(parents=True, exist_ok=True)
         self.outbox = Outbox(cfg.data_dir / "outbox.sqlite")
@@ -342,6 +386,8 @@ class EdgeNode:
             self.camera_travel = (tx + res.camera_dxdy[0], ty + res.camera_dxdy[1])
         if t_mono < self.settle_until:
             self.det.reset_background()
+            if self.obstruction is not None:
+                self.obstruction.pause(camera_moving=True)
             self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
             return []
         if self.camera_travel is not None:
@@ -358,7 +404,7 @@ class EdgeNode:
                         if not r.moving and tr.displacement() <= self.cfg.static_px:
                             r.peak_z = tr.hist[-1].peak_z
         self.regions = [r for r in self.regions if t_mono - r.last_seen <= self.cfg.alert_cooldown_s]
-        out = []
+        out = self._obstruction_alerts(gray, t_utc, t_mono, res.agc_shock)
         for tr in self.trk.tracks.values():
             if tr.confirmed and tr.displacement() > self.cfg.static_px:
                 self.occupancy.append(Occupancy(tr.bbox, t_mono, tr.hist[-1].peak_z))
@@ -407,11 +453,40 @@ class EdgeNode:
         self._finish(gray, t0, keep_preview, None)
         return out
 
+    def _obstruction_alerts(self, gray: np.ndarray, t_utc: datetime, t_mono: float, paused: bool) -> list[Evidence]:
+        if self.obstruction is None:
+            return []
+        out = []
+        for event in self.obstruction.process(gray, t_mono, paused=paused):
+            label = f"access obstruction: {event.corridor.name} ({event.persistence_s:.1f}s)"
+            crop = self._save_evidence_frame(gray, event.bbox, label, f"obstruction-{event.event_id}")
+            evidence = make_obstruction_evidence(event, self.cfg, gray.shape, t_utc, crop)
+            if self.outbox.put(evidence.to_dict(), crop):
+                self.confirmed += 1
+                out.append(evidence)
+                log.info(
+                    "ACCESS OBSTRUCTION corridor=%s area=%d persistence=%.1fs id=%s",
+                    event.corridor.id,
+                    event.area_px,
+                    event.persistence_s,
+                    evidence.evidence_id,
+                )
+        return out
+
     def _finish(self, gray: np.ndarray, t0: float, keep_preview: bool, banner: str | None) -> None:
         self.lat.append((time.perf_counter() - t0) * 1000)
         self.processed += 1
         if keep_preview:
-            img = annotate(gray, list(self.trk.tracks.values()), self.fps, self.lat[-1], self._link(), banner)
+            img = annotate(
+                gray,
+                list(self.trk.tracks.values()),
+                self.fps,
+                self.lat[-1],
+                self._link(),
+                banner,
+                self.cfg.corridors,
+                self.obstruction.active if self.obstruction is not None else [],
+            )
             ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if ok:
                 with self._plock:
@@ -565,10 +640,13 @@ class EdgeNode:
         return tr.peak_z <= limit * region.peak_z and region.peak_z <= limit * tr.peak_z
 
     def _save_crop(self, gray: np.ndarray, tr: Track) -> str | None:
-        jpg = evidence_frame_jpeg(gray, tr.bbox, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}")
+        return self._save_evidence_frame(gray, tr.bbox, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}", str(tr.track_id))
+
+    def _save_evidence_frame(self, gray: np.ndarray, bbox: tuple[int, int, int, int], label: str, frame_id: str) -> str | None:
+        jpg = evidence_frame_jpeg(gray, bbox, label)
         if jpg is None:
             return None
-        p = self.cfg.data_dir / "crops" / f"{self.cfg.device_id}-{tr.track_id}-{int(time.time() * 1000)}.jpg"
+        p = self.cfg.data_dir / "crops" / f"{self.cfg.device_id}-{frame_id}-{int(time.time() * 1000)}.jpg"
         p.write_bytes(jpg)
         return str(p)
 

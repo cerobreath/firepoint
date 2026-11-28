@@ -78,6 +78,69 @@ The review fixes were checked on synthetic scenes only (`tests/test_edge.py`); r
 recorded clips to refresh these numbers. On x86 the fixes left detector latency unchanged on normal
 frames and add ~1.4 ms on frames where a warm region covers more than 25% of the view.
 
+## Access obstruction detector
+
+Optional fixed-camera monitoring flags stationary objects in delivery/emergency-access corridors, including at
+night. With no corridors it is off. Remove `corridor = []` from the example config and append:
+
+```toml
+[[corridor]]
+id = "gate-north"
+name = "North gate driveway"
+site_name = "Aid point A"
+polygon_px = [[180, 250], [470, 250], [600, 511], [60, 511]]
+lat = 49.742
+lon = 30.677
+position_uncertainty_m = 20.0
+min_area_px = 120
+alarm_s = 30.0
+clear_s = 10.0
+```
+
+Polygons use full-resolution pixels (640×512). Lat/lon and uncertainty locate the ground corridor;
+`position_source` inherits `[site].source` unless overridden. `min_area_px` defaults to `[detector].min_area` (40);
+set it from object size at the corridor's image scale. Multiple `[[corridor]]` tables are supported.
+
+Method: [Porikli, Ivanov & Haga (2008)](https://doi.org/10.1155/2008/197875) dual foregrounds, with short learning
+rate 30× long. Long foreground AND NOT short foreground accumulates per-pixel evidence; otherwise it decays.
+Updates use `alpha = 1-exp(-dt/tau)` and elapsed seconds ([Tian et al., 2011](https://doi.org/10.1109/TSMCC.2010.2065803)).
+The long model updates background selectively; the short model absorbs stationary foreground. A robust trimmed
+affine gain/offset fit against the long background excludes foreground and clipped pixels (Yalcin et al.,
+OTCBVS 2005). Components inside each polygon alarm at `alarm_s` evidence seconds and `min_area_px` area.
+
+`[obstruction]` defaults: `long_term_s = 0.6` (short tau 0.02 s), `foreground_threshold = 8` compensated gray levels,
+`decay_rate = 1.0` seconds/second. The short model absorbs contrast within one frame at 5–10 fps; increasing tau
+adds assimilation latency. Default alarm: 30 s (PETS 2006). Existing camera-motion/settle and AGC-shock signals
+reset pending evidence; motion also rebuilds backgrounds. Initialize with an empty corridor and redraw after re-aiming.
+
+Each component emits `access_obstruction` / `thermal-ground`, magnitude in seconds, and a boxed full-scene JPEG
+through SQLite/outbox sync. Confidence = evidence-filled component area / bounding-box area, an uncalibrated
+heuristic in [0,1]. Preview shows corridors and latched boxes; the operator decides whether access is obstructed.
+
+Raised regions remain latched while visible or cooling. Re-arming requires abrupt return to the saved background
+(95% matches after foreground contrast drops by more than half), then continuous background for `clear_s`. Gradual fading
+never clears a latch; removal after thermal equalization is unobservable. Latches are in memory, so restart needs
+an empty baseline; evidence remains durable.
+
+Limits: a person standing still is flagged too. Cold objects may lack contrast or fade before alarm (QIRT
+2006.065; NPSA guidance); dawn/dusk thermal crossover reduces contrast; water on the window can obscure LWIR.
+Local/non-affine AGC and occlusion also defeat background assumptions. No temperatures or guaranteed clearance.
+
+Evaluate recorded video with ground-truth event intervals in seconds from the first frame:
+
+```json
+[{"corridor_id":"gate-north","start_s":12.0,"end_s":80.0,"bbox_xywh":[250,300,60,80]}]
+```
+
+```sh
+PYTHONPATH=firepoint/src:firepoint/edge/src firepoint/edge/.venv/bin/python \
+  firepoint/edge/tests/replay_obstructions.py access.avi --config edge.toml --truth events.json --fps 10
+```
+
+Matching is one-to-one by corridor, time interval and optional overlapping `bbox_xywh`. Output: alarms,
+time-to-alarm, detected/missed counts, false alarms/hour, duration and sample size; no pixel F-measure.
+Use `[]` truth for a verified negative clip. Tests are synthetic; real-site rates and added Pi latency are unmeasured.
+
 ## Install on the Pi
 
 ```sh

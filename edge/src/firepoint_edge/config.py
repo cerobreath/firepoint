@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import math
 import os
 import tomllib
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 from .detector import DetectorParams
@@ -27,6 +28,57 @@ class SiteConfig:
 class CameraConfig:
     hfov_deg: float | None = None
     vfov_deg: float | None = None
+
+
+@dataclass(frozen=True)
+class CorridorConfig:
+    id: str
+    name: str
+    site_name: str
+    polygon_px: tuple[tuple[int, int], ...]
+    lat: float
+    lon: float
+    position_uncertainty_m: float
+    position_source: str | None = None
+    min_area_px: int | None = None
+    alarm_s: float = 30.0
+    clear_s: float = 10.0
+
+    def __post_init__(self):
+        if not self.id or not self.name or not self.site_name:
+            raise ConfigError("[corridor] id, name and site_name must be nonempty")
+        points = self.polygon_px
+        if len(points) < 3 or any(len(p) != 2 or any(type(v) is not int or v < 0 for v in p) for p in points):
+            raise ConfigError("[corridor] polygon_px needs at least three nonnegative integer [x,y] points")
+        area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, (*points[1:], points[0]), strict=True))
+        if area == 0:
+            raise ConfigError("[corridor] polygon_px must have nonzero area")
+        if not -90 <= self.lat <= 90 or not -180 <= self.lon <= 180:
+            raise ConfigError("[corridor] lat/lon must be valid WGS84 coordinates")
+        for key in ("position_uncertainty_m", "alarm_s", "clear_s"):
+            value = getattr(self, key)
+            if not math.isfinite(value) or value < 0 or (key != "position_uncertainty_m" and value == 0):
+                raise ConfigError(f"[corridor] {key} must be finite and {'nonnegative' if key == 'position_uncertainty_m' else 'positive'}")
+        if self.min_area_px is not None and (type(self.min_area_px) is not int or self.min_area_px < 1):
+            raise ConfigError("[corridor] min_area_px must be a positive integer")
+        if self.position_source is not None and not self.position_source:
+            raise ConfigError("[corridor] position_source must be nonempty")
+
+
+@dataclass(frozen=True)
+class ObstructionParams:
+    long_term_s: float = 0.6
+    foreground_threshold: float = 8.0
+    decay_rate: float = 1.0
+
+    def __post_init__(self):
+        for key in ("long_term_s", "foreground_threshold", "decay_rate"):
+            if not math.isfinite(getattr(self, key)) or getattr(self, key) <= 0:
+                raise ConfigError(f"[obstruction] {key} must be finite and positive")
+
+    @property
+    def short_term_s(self) -> float:
+        return self.long_term_s / 30.0
 
 
 @dataclass(frozen=True)
@@ -94,10 +146,23 @@ class EdgeConfig:
     tracker: TrackerParams = field(default_factory=TrackerParams)
     platform: PlatformConfig = field(default_factory=PlatformConfig)
     camera: CameraConfig = field(default_factory=CameraConfig)
+    corridors: tuple[CorridorConfig, ...] = ()
+    obstruction: ObstructionParams = field(default_factory=ObstructionParams)
 
     def __post_init__(self):
         if self.platform.kind == "drone" and self.camera.hfov_deg is None:
             raise ConfigError('[camera] hfov_deg is required when [platform] kind = "drone"')
+        if self.corridors and self.platform.kind != "fixed":
+            raise ConfigError("[corridor] requires a fixed camera")
+        if len({c.id for c in self.corridors}) != len(self.corridors):
+            raise ConfigError("[corridor] ids must be unique")
+        object.__setattr__(
+            self,
+            "corridors",
+            tuple(
+                replace(c, position_source=c.position_source or self.site.source, min_area_px=c.min_area_px or self.detector.min_area) for c in self.corridors
+            ),
+        )
 
     @property
     def token(self) -> str | None:
@@ -145,6 +210,8 @@ def load(path: Path) -> EdgeConfig:
         "tracker",
         "platform",
         "camera",
+        "corridor",
+        "obstruction",
     }
     if set(raw) - top:
         raise ConfigError(f"unknown keys: {sorted(set(raw) - top)}")
@@ -182,4 +249,6 @@ def load(path: Path) -> EdgeConfig:
         tracker=_mk(TrackerParams, raw.get("tracker"), "tracker"),
         platform=_mk(PlatformConfig, raw.get("platform"), "platform"),
         camera=_mk(CameraConfig, raw.get("camera"), "camera"),
+        corridors=tuple(_mk(CorridorConfig, c, "corridor") for c in raw.get("corridor", [])),
+        obstruction=_mk(ObstructionParams, raw.get("obstruction"), "obstruction"),
     )

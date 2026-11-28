@@ -21,6 +21,7 @@ class EvidenceKind(StrEnum):
     ACTIVE_FIRE = "active_fire"
     FRP_HOTSPOT = "frp_hotspot"
     THERMAL_ANOMALY = "thermal_anomaly"
+    ACCESS_OBSTRUCTION = "access_obstruction"
 
 
 class ReviewStatus(StrEnum):

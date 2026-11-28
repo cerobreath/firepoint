@@ -6,6 +6,7 @@ target_fps = 10
 http_port = 8090
 alert_cooldown_s = 60
 ignore_zones = []
+corridor = []
 
 [site]
 lat = 49.742
@@ -24,3 +25,8 @@ min_area = 40
 confirm_hits = 5
 confirm_window = 8
 max_misses = 15
+
+[obstruction]
+long_term_s = 0.6
+foreground_threshold = 8.0
+decay_rate = 1.0
