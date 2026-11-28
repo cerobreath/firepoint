@@ -63,6 +63,34 @@ docker compose run --rm -T worker device add fp-edge-01 --label "Pi 5 bench rig"
 #            /etc/firepoint-edge/secrets.env FIREPOINT_EDGE_TOKEN=<token>
 ```
 
+## Offline basemap
+
+The map loads nothing from the internet: every tile, glyph and sprite comes from local files that Caddy serves
+read-only at `/basemap/` (`file_server`, HTTP range requests). The console keeps working with the uplink down, as the
+challenge requires for intermittent connectivity.
+
+| File under the basemap directory | What | Source and licence |
+|---|---|---|
+| `kyiv-oblast.pmtiles` | vector basemap, bbox 29.5,49.5,31.5,51.0, z0-15 (overzoom above), ~116 MB | Protomaps daily build 20261127, `pmtiles extract`; OpenStreetMap data, ODbL. Credit: "Protomaps © OpenStreetMap" |
+| `s2-mosaic-2026q3.pmtiles` | JPEG imagery, z5-11 for the oblast, z12-14 for 31.21,50.07,31.91,50.39 (overzoom above) | Copernicus Sentinel-2 L3 quarterly mosaic 2026 Q3 from CDSE, built by `deploy/basemap/build_s2_mosaic.py`. Credit: "Contains modified Copernicus Sentinel data 2026 (Sentinel-2 L3 quarterly mosaic, CDSE)" |
+| `assets/fonts/`, `assets/sprites/v4/` | glyphs and sprites for `@protomaps/basemaps` 5.x | `deploy/basemap/fetch_assets.sh`, pinned `protomaps/basemaps-assets` commit; fonts SIL OFL (`fonts/OFL.txt`), sprites MIT (`sprites/LICENSE.tangrams-icons.md`) |
+
+The directory is `../../data/firepoint/basemap` relative to `firepoint/ground` (outside Git, `data/` holds the
+rasters). Point Caddy elsewhere with `FP_BASEMAP_DIR=/abs/path` in the shell or in `.env` before `docker compose up`.
+
+```bash
+deploy/basemap/fetch_assets.sh             # fonts + sprites into $FP_BASEMAP_DIR/assets (needs internet once)
+curl -sI -H 'Range: bytes=0-126' http://localhost:8080/basemap/kyiv-oblast.pmtiles   # expect 206
+```
+
+The two basemap options share these files. **Satellite** draws the Protomaps ground layers (dark flavour), the
+Sentinel-2 mosaic over them and Protomaps labels on top; **Streets** is the full Protomaps light style. A missing
+archive does not blank the map: the other layers still render and the browser console gets one warning per archive.
+Vite in `make dev` proxies `/basemap` to Caddy like `/api`.
+
+The EOX Sentinel-2 cloudless 2023 layer is gone (CC BY-NC-SA, and EOX counts government users as commercial), and so
+is `tile.openstreetmap.org` (the OSMF tile policy forbids bulk use).
+
 ## API
 
 Auth: **device** = per-device bearer token (`firepoint-ground device add`); **reader** = operator token, or nobody when
