@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
-from . import __version__, audit, bus, service
+from . import __version__, audit, bus, feeds, service
 from .auth import DeviceAuth, OperatorAuth, Principal, bearer
 from .db import create_pool
 from .schemas import BatchReply, EvidenceBatch, ImportReply, ReviewIn, ReviewOut, ScreenImport
@@ -220,6 +220,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/stats")
     async def stats(request: Request, _: Principal = Depends(reader)):
         return await service.stats(request.app.state.pool)
+
+    @app.get("/api/v1/feeds")
+    async def satellite_feeds(request: Request, _: Principal = Depends(reader)):
+        return await feeds.list_feeds(request.app.state.pool, feeds.expectations_from(s), s.fusion_window_days)
 
     @app.get("/api/v1/reviews")
     async def reviews(
