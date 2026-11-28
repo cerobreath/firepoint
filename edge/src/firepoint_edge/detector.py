@@ -70,6 +70,7 @@ class ThermalDetector:
         self._last_gain: float | None = None
         self._agc_jump = False
         self._win: np.ndarray | None = None
+        self._frame_shape: tuple[int, int] | None = None
         sc = params.proc_scale
         odd = lambda k: max(3, round(k * sc) | 1)
         self._k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (odd(params.open_k), odd(params.open_k)))
@@ -84,6 +85,10 @@ class ThermalDetector:
 
     def reset(self) -> None:
         self._ref = self._mu = self._var = None
+        self._prev = self._fg = self._win = None
+        self._last_gain = None
+        self._agc_jump = False
+        self._frame_shape = None
         self._n = 0
 
     def _compensate(self, f: np.ndarray) -> tuple[np.ndarray, float, float]:
@@ -106,6 +111,9 @@ class ThermalDetector:
     def process(self, frame: np.ndarray) -> FrameResult:
         if frame.ndim == 3:
             frame = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        if self._frame_shape is not None and self._frame_shape != frame.shape:
+            self.reset()
+        self._frame_shape = frame.shape
         sc = self.p.proc_scale
         if sc != 1.0:
             frame = cv2.resize(frame, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)

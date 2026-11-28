@@ -82,9 +82,9 @@ def test_outbox_is_idempotent(tmp_path):
     ob = Outbox(tmp_path / "o.sqlite")
     assert ob.put({"evidence_id": "a", "x": 1}) is True
     assert ob.put({"evidence_id": "a", "x": 2}) is False
-    assert ob.counts() == {"total": 1, "pending": 1}
+    assert ob.counts() == {"total": 1, "pending": 1, "dead_letter": 0}
     ob.mark_synced(["a"])
-    assert ob.counts() == {"total": 1, "pending": 0}
+    assert ob.counts() == {"total": 1, "pending": 0, "dead_letter": 0}
 
 
 def test_node_end_to_end_offline_then_sync(tmp_path):
