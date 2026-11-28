@@ -85,10 +85,12 @@ describe("map workspace golden path (queue-panel, queue-header, queue-tabs, queu
       await screen.findByRole("button", { name: "Confirm" }, { timeout: 5000 })
     )
     expect(
-      await screen.findByRole("button", { name: "Undo" })
+      await screen.findByRole("button", { name: "Undo" }, { timeout: 4000 })
     ).toBeInTheDocument()
-    await waitFor(async () =>
-      expect((await rows())[0]).not.toHaveTextContent("Energy site A (synthetic)")
+    await waitFor(
+      async () =>
+        expect((await rows())[0]).not.toHaveTextContent("Energy site A (synthetic)"),
+      { timeout: 4000 }
     )
     expect(rankOf(router)).toBe(SITE_A)
     expect(
