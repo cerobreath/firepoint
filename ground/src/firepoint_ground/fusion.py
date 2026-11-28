@@ -36,6 +36,10 @@ _FUSION_LOCK = 0x46504655
 REOPEN_NOTE = "reopened: new evidence observed after the rejection"
 
 
+def should_reopen(status: str, status_changed_at: datetime, fresh_observations: list[datetime]) -> bool:
+    return status == "rejected" and bool(fresh_observations) and max(fresh_observations) > status_changed_at
+
+
 def _ts(s: str) -> datetime:
     return datetime.fromisoformat(s.replace("Z", "+00:00")).astimezone(UTC)
 
@@ -72,7 +76,7 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
 
         events: list[tuple[str, str, dict]] = []
         keys: list[str] = []
-        reopened_keys: list[str] = []
+        reopened_from: list[tuple[str, str]] = []
         counts = {"created": 0, "updated": 0, "unchanged": 0, "retired": 0, "reopened": 0}
         for cand, key in zip(fused, plan.keys, strict=True):
             members = [e.evidence_id for e in cand.evidence]
@@ -103,16 +107,18 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
             else:
                 p = prev[key]
                 same = p["fusion_id"] == cand.candidate_id and p["rank"] == cand.rank and abs(p["score"] - cand.score) < 1e-9
-                new_status = p["status"]
-                reopened = False
-                if p["status"] == "rejected":
-                    fresh = [observed[e] for e in members if e not in p["ev"]]
-                    if fresh and max(fresh) > p["status_changed_at"]:
-                        new_status, reopened = "pending_review", True
+                fresh = [observed[e] for e in members if e not in p["ev"]]
+                if same and not should_reopen(p["status"], p["status_changed_at"], fresh):
+                    keys.append(key)
+                    counts["unchanged"] += 1
+                    continue
+                current = await conn.fetchrow("SELECT status, status_changed_at FROM candidates WHERE candidate_key = $1::uuid FOR UPDATE", key)
+                reopened = should_reopen(current["status"], current["status_changed_at"], fresh)
                 if same and not reopened:
                     keys.append(key)
                     counts["unchanged"] += 1
                     continue
+                new_status = "pending_review" if reopened else current["status"]
                 await conn.execute(
                     """UPDATE candidates SET fusion_id=$1::uuid, rank=$2, score=$3, confidence=$4, sensors=$5, first_observed=$6, last_observed=$7,
                               geom=ST_SetSRID(ST_GeomFromGeoJSON($8),4326), centroid=ST_SetSRID(ST_MakePoint($9,$10),4326),
@@ -125,7 +131,7 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
                     new_status,
                 )
                 if reopened:
-                    reopened_keys.append(key)
+                    reopened_from.append((key, current["status"]))
                     counts["reopened"] += 1
                 change = "updated"
             await conn.execute("DELETE FROM candidate_evidence WHERE candidate_key = $1::uuid", key)
@@ -145,14 +151,14 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
             counts["retired"] += 1
             events.append((bus.CANDIDATE_UPDATED, f"cr:{old}", {"candidate_key": old, "change": "retired", "superseded_by": survivor}))
 
-        audit_head = None
-        for key in reopened_keys:
-            audit_head = await audit.append_review(
-                conn, candidate_key=key, from_status="rejected", to_status="pending_review", actor="system", note=REOPEN_NOTE
-            )
-
         n_cells = await _write_surface(conn, evs, surface)
         events.append((bus.SURFACE_UPDATED, f"su:{time.time_ns()}", {"cells": n_cells, "res": surface.res}))
+
+        audit_head = None
+        for key, replaced_status in reopened_from:
+            audit_head = await audit.append_review(
+                conn, candidate_key=key, from_status=replaced_status, to_status="pending_review", actor="system", note=REOPEN_NOTE
+            )
         await bus.enqueue_many(conn, events)
 
     if audit_head is not None:
