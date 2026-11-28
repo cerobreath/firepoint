@@ -320,7 +320,7 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     vi.unstubAllGlobals()
   })
 
-  it("switches the cursor coordinates between DD and DMS", async () => {
+  it("switches the cursor coordinates between DD and DMS (map-status-bar, coordinate-format-menu)", async () => {
     renderApp()
     const position = await screen.findByLabelText("Cursor position")
     await waitFor(() => expect(position).toHaveTextContent("50.3000, 30.6000"))

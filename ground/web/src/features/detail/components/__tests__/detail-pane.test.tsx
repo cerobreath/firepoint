@@ -135,7 +135,7 @@ describe("DetailPane pending (detail-header, status-line, spec-grid, evidence-se
     ).toBeInTheDocument()
   })
 
-  it("offers DD, DMS and MGRS for the location", async () => {
+  it("offers DD, DMS and MGRS for the location (coordinate-format-menu)", async () => {
     renderPane(1)
     await userEvent.click(
       await screen.findByRole("button", { name: "Coordinate format: DD" })
