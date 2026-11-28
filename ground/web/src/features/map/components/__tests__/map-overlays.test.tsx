@@ -54,23 +54,25 @@ describe("map-legend", () => {
 })
 
 describe("map-legend collapse", () => {
-  it("hides to an Event probability chip from its own header and persists it", async () => {
+  it("hides to an Event probability chip when its whole header is clicked and persists it", async () => {
     const { unmount } = render(<MapLegend resolution={7} showHeat />)
     const legend = screen.getByRole("region", { name: "Map legend" })
     await userEvent.click(
-      within(legend).getByRole("button", { name: "Hide legend" })
+      within(legend).getByRole("button", { name: /hide legend/i })
     )
     await waitFor(() =>
       expect(
         within(legend).queryByRole("list", { name: "Status" })
       ).not.toBeInTheDocument()
     )
+    const chip = within(legend).getByRole("button", {
+      name: "Event probability, show legend",
+    })
+    expect(chip).toHaveAttribute("aria-expanded", "false")
+    expect(chip).toHaveClass("h-7", "w-full", "cursor-pointer")
     expect(
-      within(legend).getByRole("heading", { name: "Event probability" })
-    ).toBeInTheDocument()
-    expect(
-      within(legend).getByRole("button", { name: "Show legend" })
-    ).toHaveAttribute("aria-expanded", "false")
+      within(legend).getByRole("heading", { name: /^Event probability/ })
+    ).toContainElement(chip)
     expect(localStorage.getItem(LEGEND_COLLAPSED_STORAGE_KEY)).toBe("true")
 
     unmount()
@@ -86,13 +88,16 @@ describe("map-legend collapse", () => {
   it("shows the full legend again from the chip", async () => {
     localStorage.setItem(LEGEND_COLLAPSED_STORAGE_KEY, "true")
     render(<MapLegend resolution={7} showHeat />)
-    await userEvent.click(screen.getByRole("button", { name: "Show legend" }))
+    await userEvent.click(screen.getByRole("button", { name: /show legend/i }))
     const legend = screen.getByRole("region", { name: "Map legend" })
     expect(legend).toHaveClass("w-[272px]")
     expect(
       within(legend).getByRole("list", { name: "Sensors" })
     ).toBeInTheDocument()
     expect(localStorage.getItem(LEGEND_COLLAPSED_STORAGE_KEY)).toBe("false")
+    expect(
+      screen.getByRole("button", { name: "Event probability, hide legend" })
+    ).toHaveAttribute("aria-expanded", "true")
   })
 })
 

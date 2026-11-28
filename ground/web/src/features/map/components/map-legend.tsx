@@ -1,5 +1,5 @@
-import { AnimatePresence, m } from "framer-motion"
-import { ChevronDown, ChevronUp } from "lucide-react"
+import { AnimatePresence, m, type Transition } from "framer-motion"
+import { ChevronDown } from "lucide-react"
 import { type ReactNode, useState } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -60,25 +60,39 @@ type MapLegendProps = {
 const HEAT_TITLE = "Event probability"
 const KEY_TITLE = "Map key"
 
-function LegendToggle({
-  collapsed,
-  onToggle,
-}: {
+type LegendHeaderProps = {
+  title: string
   collapsed: boolean
   onToggle: () => void
-}) {
-  const Chevron = collapsed ? ChevronUp : ChevronDown
+  turn: Transition
+}
+
+function LegendHeader({ title, collapsed, onToggle, turn }: LegendHeaderProps) {
   return (
-    <Button
-      variant="ghost"
-      size="icon-xs"
-      aria-label={collapsed ? "Show legend" : "Hide legend"}
-      aria-expanded={!collapsed}
-      onClick={onToggle}
-      className="size-5 rounded-[2px] text-text-2 hover:bg-surface-3 hover:text-text-1 aria-expanded:bg-transparent aria-expanded:text-text-2 dark:hover:bg-surface-3"
-    >
-      <Chevron aria-hidden className="size-3" strokeWidth={1.5} />
-    </Button>
+    <h3 className="text-sm leading-[17px] font-normal">
+      <Button
+        variant="ghost"
+        aria-expanded={!collapsed}
+        onClick={onToggle}
+        className="h-7 w-full cursor-pointer justify-between gap-2 rounded-none pr-2 pl-3 text-sm leading-[17px] font-normal whitespace-nowrap text-text-1 hover:bg-surface-3 hover:text-text-1 aria-expanded:bg-transparent aria-expanded:text-text-1 aria-expanded:hover:bg-surface-3 dark:hover:bg-surface-3"
+      >
+        <span>
+          {title}
+          <span className="sr-only">
+            {collapsed ? ", show legend" : ", hide legend"}
+          </span>
+        </span>
+        <m.span
+          aria-hidden
+          className="flex text-text-2"
+          initial={false}
+          animate={{ rotate: collapsed ? 180 : 0 }}
+          transition={turn}
+        >
+          <ChevronDown className="size-4" strokeWidth={1.5} />
+        </m.span>
+      </Button>
+    </h3>
   )
 }
 
@@ -86,8 +100,12 @@ export function MapLegend({ resolution, showHeat }: MapLegendProps) {
   const [collapsed, setCollapsed] = useLegendCollapsed()
   const [compact, setCompact] = useState(collapsed)
   const reduceMotion = useShouldReduceMotion()
-  const enter = reduceMotion ? { duration: 0 } : productive(DURATION.fast)
-  const exit = reduceMotion ? { duration: 0 } : productiveExit(DURATION.fast)
+  const enter: Transition = reduceMotion
+    ? { duration: 0 }
+    : productive(DURATION.fast)
+  const exit: Transition = reduceMotion
+    ? { duration: 0 }
+    : productiveExit(DURATION.fast)
 
   const toggle = () => {
     if (collapsed) setCompact(false)
@@ -99,16 +117,16 @@ export function MapLegend({ resolution, showHeat }: MapLegendProps) {
       aria-label="Map legend"
       data-state={collapsed ? "collapsed" : "expanded"}
       className={cn(
-        "flex flex-col rounded-xs border border-hairline-strong bg-surface-0",
-        compact ? "w-auto px-2 py-1" : "w-[272px] p-3"
+        "flex flex-col overflow-hidden rounded-xs border border-hairline-strong bg-surface-0",
+        compact ? "w-auto" : "w-[272px]"
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm leading-[17px] font-normal whitespace-nowrap text-text-1">
-          {showHeat ? HEAT_TITLE : KEY_TITLE}
-        </h3>
-        <LegendToggle collapsed={collapsed} onToggle={toggle} />
-      </div>
+      <LegendHeader
+        title={showHeat ? HEAT_TITLE : KEY_TITLE}
+        collapsed={collapsed}
+        onToggle={toggle}
+        turn={enter}
+      />
       <AnimatePresence initial={false} onExitComplete={() => setCompact(true)}>
         {!collapsed && (
           <m.div
@@ -120,8 +138,8 @@ export function MapLegend({ resolution, showHeat }: MapLegendProps) {
           >
             <div
               className={cn(
-                "flex flex-col gap-2",
-                showHeat ? "pt-0.5" : "pt-2"
+                "flex flex-col gap-2 px-3 pb-3",
+                showHeat ? "pt-0" : "pt-1"
               )}
             >
               {showHeat && (
