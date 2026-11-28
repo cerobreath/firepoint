@@ -114,15 +114,49 @@ def link(prev_hash: bytes, record: ReviewRecord) -> ChainEntry:
     return ChainEntry(record, prev_hash, chain_hash(prev_hash, record))
 
 
-def verify_chain(entries: Iterable[ChainEntry]) -> ChainVerdict:
-    expected_prev, expected_seq, checked = GENESIS_HASH, 1, 0
-    for entry in entries:
-        intact = entry.record.seq == expected_seq and entry.prev_hash == expected_prev and entry.hash == chain_hash(expected_prev, entry.record)
+@dataclass(frozen=True)
+class Anchor:
+    seq: int
+    hash: bytes
+
+
+class ChainReplay:
+    def __init__(self, anchor: Anchor | None = None):
+        self.anchor = anchor
+        self.expected_prev, self.expected_seq, self.checked = GENESIS_HASH, 1, 0
+        self.first_bad_seq: int | None = None
+
+    def feed(self, entry: ChainEntry) -> bool:
+        intact = (
+            entry.record.seq == self.expected_seq
+            and entry.prev_hash == self.expected_prev
+            and entry.hash == chain_hash(self.expected_prev, entry.record)
+            and not self._contradicts_anchor(entry)
+        )
         if not intact:
-            return ChainVerdict(False, checked, entry.record.seq)
-        checked += 1
-        expected_prev, expected_seq = entry.hash, expected_seq + 1
-    return ChainVerdict(True, checked, None)
+            self.first_bad_seq = entry.record.seq
+            return False
+        self.checked += 1
+        self.expected_prev, self.expected_seq = entry.hash, self.expected_seq + 1
+        return True
+
+    def _contradicts_anchor(self, entry: ChainEntry) -> bool:
+        return self.anchor is not None and entry.record.seq == self.anchor.seq and entry.hash != self.anchor.hash
+
+    def verdict(self) -> ChainVerdict:
+        if self.first_bad_seq is not None:
+            return ChainVerdict(False, self.checked, self.first_bad_seq)
+        if self.anchor is not None and self.checked < self.anchor.seq:
+            return ChainVerdict(False, self.checked, self.checked + 1)
+        return ChainVerdict(True, self.checked, None)
+
+
+def verify_chain(entries: Iterable[ChainEntry], anchor: Anchor | None = None) -> ChainVerdict:
+    replay = ChainReplay(anchor)
+    for entry in entries:
+        if not replay.feed(entry):
+            break
+    return replay.verdict()
 
 
 def _record_from_row(row: asyncpg.Record, seq: int | None = None) -> ReviewRecord:
@@ -180,11 +214,14 @@ async def head(conn: asyncpg.Connection) -> dict:
     return {"seq": row["seq"], "hash": bytes(row["hash"]).hex()}
 
 
-async def verify(pool: asyncpg.Pool) -> ChainVerdict:
+async def verify(pool: asyncpg.Pool, anchor: Anchor | None = None) -> ChainVerdict:
+    replay = ChainReplay(anchor)
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-        rows = conn.cursor("SELECT seq, candidate_key, from_status, to_status, actor, note, at, prev_hash, hash FROM review_actions ORDER BY seq")
-        entries = [ChainEntry(_record_from_row(r), bytes(r["prev_hash"]), bytes(r["hash"])) async for r in rows]
-    return verify_chain(entries)
+        rows = conn.cursor("SELECT seq, candidate_key, from_status, to_status, actor, note, at, prev_hash, hash FROM review_actions ORDER BY seq", prefetch=500)
+        async for r in rows:
+            if not replay.feed(ChainEntry(_record_from_row(r), bytes(r["prev_hash"]), bytes(r["hash"]))):
+                break
+    return replay.verdict()
 
 
 async def backfill_chain(conn: asyncpg.Connection) -> int:

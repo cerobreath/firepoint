@@ -273,9 +273,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await audit.head(conn)
 
     @app.get("/api/v1/reviews/verify")
-    async def reviews_verify(request: Request, _: Principal = Depends(reader)):
-        verdict = await audit.verify(request.app.state.pool)
-        return {"ok": verdict.ok, "checked": verdict.checked, "first_bad_seq": verdict.first_bad_seq}
+    async def reviews_verify(
+        request: Request,
+        anchor_seq: int | None = Query(None, ge=1, description="seq of a head recorded outside the database"),
+        anchor_hash: str | None = Query(None, pattern="^[0-9a-f]{64}$", description="hash recorded with anchor_seq"),
+        _: Principal = Depends(writer),
+    ):
+        if (anchor_seq is None) != (anchor_hash is None):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "anchor_seq and anchor_hash go together")
+        anchor = audit.Anchor(anchor_seq, bytes.fromhex(anchor_hash)) if anchor_seq is not None and anchor_hash is not None else None
+        verdict = await audit.verify(request.app.state.pool, anchor)
+        return {"ok": verdict.ok, "checked": verdict.checked, "first_bad_seq": verdict.first_bad_seq, "anchored": anchor is not None}
 
     @app.get("/api/v1/whoami")
     async def whoami(who: Principal = Depends(reader)):
