@@ -216,3 +216,58 @@
 .maplibregl-map .maplibregl-ctrl-scale {
   @apply rounded-sm border-muted-foreground bg-card/80 text-[10px] text-muted-foreground;
 }
+
+.es-lightbox {
+  --yarl__color_backdrop: color-mix(in srgb, var(--surface-0) 92%, transparent);
+  --yarl__color_button: var(--text-2);
+  --yarl__color_button_active: var(--text-1);
+  --yarl__color_button_disabled: var(--hairline-strong);
+  --yarl__button_filter: none;
+  --yarl__icon_size: 20px;
+  --yarl__counter_filter: none;
+  --yarl__counter_color: var(--text-2);
+  --yarl__slide_captions_container_background: color-mix(
+    in srgb,
+    var(--surface-0) 80%,
+    transparent
+  );
+  --yarl__slide_title_color: var(--text-1);
+  --yarl__slide_title_font_size: 13px;
+  --yarl__slide_title_font_weight: 400;
+  --yarl__slide_description_color: var(--text-2);
+  --yarl__thumbnails_container_background_color: transparent;
+  --yarl__thumbnails_thumbnail_background: var(--surface-1);
+  --yarl__thumbnails_thumbnail_border_color: var(--hairline);
+  --yarl__thumbnails_thumbnail_active_border_color: var(--brand-accent);
+  --yarl__thumbnails_thumbnail_focus_box_shadow: none;
+  --yarl__thumbnails_vignette_size: 0px;
+  font-family: inherit;
+}
+
+.es-lightbox .yarl__button {
+  border-radius: 0;
+}
+
+.es-lightbox .yarl__button:hover,
+.es-lightbox .yarl__button:focus-visible {
+  background-color: var(--surface-3);
+  color: var(--text-1);
+}
+
+.es-lightbox .yarl__slide_title {
+  line-height: 15px;
+}
+
+.es-lightbox .yarl__slide_description {
+  font-size: 13px;
+  line-height: 15px;
+}
+
+.es-lightbox .yarl__slide_image,
+.es-lightbox .yarl__thumbnails_thumbnail {
+  border-radius: 0;
+}
+
+.es-lightbox-pixelated .yarl__slide_image {
+  image-rendering: pixelated;
+}

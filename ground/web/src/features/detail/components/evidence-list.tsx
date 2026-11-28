@@ -1,3 +1,5 @@
+import { lazy, Suspense, useRef, useState } from "react"
+
 import type { Evidence } from "@/types/api"
 
 import {
@@ -5,7 +7,10 @@ import {
   groundMeasures,
   groundSource,
   groundVerdict,
+  type GroundCrop,
+  groundCropsNewestFirst,
   groupGroundEvidence,
+  hasCrop,
   isGround,
   kindLabel,
   LANE_OF_SENSOR,
@@ -15,6 +20,12 @@ import { formatObservedAt, formatUtcClock } from "../utils/timeline"
 
 import { type CropExpiredHandler, EvidenceCrop } from "./evidence-crop"
 import { SensorGlyph } from "./glyphs"
+
+const CropLightbox = lazy(() =>
+  import("./crop-lightbox").then((module) => ({
+    default: module.CropLightbox,
+  }))
+)
 
 function SatelliteRow({ evidence }: { evidence: Evidence }) {
   return (
@@ -37,17 +48,14 @@ function SatelliteRow({ evidence }: { evidence: Evidence }) {
   )
 }
 
-const hasCrop = (
-  evidence: Evidence
-): evidence is Evidence & { crop_url: string } => evidence.crop_url !== null
-
 type GroundRowProps = {
   lead: Evidence
   count: number
   onCropExpired: CropExpiredHandler
+  onOpenCrop: (crop: GroundCrop, trigger: HTMLElement) => void
 }
 
-function GroundRow({ lead, count, onCropExpired }: GroundRowProps) {
+function GroundRow({ lead, count, onCropExpired, onOpenCrop }: GroundRowProps) {
   const verdict = groundVerdict(lead)
   const measures = groundMeasures(lead)
   const earlier = count - 1
@@ -58,9 +66,10 @@ function GroundRow({ lead, count, onCropExpired }: GroundRowProps) {
           key={lead.crop_url}
           evidence={lead}
           onExpired={onCropExpired}
+          onOpen={(trigger) => onOpenCrop(lead, trigger)}
         />
       ) : (
-        <div className="flex h-[72px] w-24 shrink-0 items-center justify-center rounded-[2px] border border-hairline text-[13px] text-text-2">
+        <div className="flex h-[90px] w-[120px] shrink-0 items-center justify-center rounded-[2px] border border-hairline text-[13px] text-text-2">
           No crop
         </div>
       )}
@@ -94,6 +103,20 @@ type EvidenceListProps = {
 export function EvidenceList({ evidence, onCropExpired }: EvidenceListProps) {
   const satellite = newestFirst(evidence.filter((item) => !isGround(item)))
   const ground = groupGroundEvidence(evidence.filter(isGround))
+  const crops = groundCropsNewestFirst(evidence)
+  const [viewer, setViewer] = useState<{ index: number; open: boolean } | null>(
+    null
+  )
+  const returnFocus = useRef<HTMLElement | null>(null)
+
+  const openCrop = (crop: GroundCrop, trigger: HTMLElement) => {
+    returnFocus.current = trigger
+    const index = crops.findIndex(
+      (item) => item.evidence_id === crop.evidence_id
+    )
+    setViewer({ index: Math.max(0, index), open: true })
+  }
+
   return (
     <ul aria-label="Evidence list" className="flex flex-col">
       {satellite.map((item) => (
@@ -105,8 +128,25 @@ export function EvidenceList({ evidence, onCropExpired }: EvidenceListProps) {
           lead={lead}
           count={count}
           onCropExpired={onCropExpired}
+          onOpenCrop={openCrop}
         />
       ))}
+      {viewer && (
+        <Suspense fallback={null}>
+          <CropLightbox
+            crops={crops}
+            index={viewer.index}
+            open={viewer.open}
+            onIndexChange={(index) =>
+              setViewer((current) => current && { ...current, index })
+            }
+            onClose={() =>
+              setViewer((current) => current && { ...current, open: false })
+            }
+            onClosed={() => returnFocus.current?.focus()}
+          />
+        </Suspense>
+      )}
     </ul>
   )
 }

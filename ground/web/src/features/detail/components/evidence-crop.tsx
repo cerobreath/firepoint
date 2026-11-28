@@ -1,20 +1,9 @@
+import { ZoomIn } from "lucide-react"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog"
-import type { Evidence } from "@/types/api"
 
-import {
-  groundSource,
-  groundVerdict,
-  kindLabel,
-} from "../utils/evidence-format"
+import { type GroundCrop, groundSource } from "../utils/evidence-format"
 import { formatUtcClock } from "../utils/timeline"
 
 export type CropExpiredHandler = (evidenceId: string) => boolean
@@ -22,27 +11,24 @@ export type CropExpiredHandler = (evidenceId: string) => boolean
 type CropState = "showing" | "reloading" | "unavailable"
 
 const CROP_FRAME =
-  "flex h-[72px] w-24 shrink-0 items-center justify-center rounded-[2px] border border-hairline px-1 text-center text-[13px] leading-4 text-text-2"
+  "flex h-[90px] w-[120px] shrink-0 items-center justify-center rounded-[2px] border border-hairline px-1 text-center text-[13px] leading-4 text-text-2"
 
-const cropCaption = (evidence: Evidence) =>
-  [
-    kindLabel(evidence),
-    groundSource(evidence),
-    `${formatUtcClock(evidence.observed_at)} UTC`,
-    groundVerdict(evidence),
-  ]
-    .filter((part): part is string => part !== null)
-    .join(" · ")
+export const cropAlt = (evidence: GroundCrop) =>
+  `Thermal crop, ${groundSource(evidence)} ${formatUtcClock(evidence.observed_at)} UTC`
 
 type EvidenceCropProps = {
-  evidence: Evidence & { crop_url: string }
+  evidence: GroundCrop
   onExpired: CropExpiredHandler
+  onOpen: (trigger: HTMLElement) => void
 }
 
-export function EvidenceCrop({ evidence, onExpired }: EvidenceCropProps) {
+export function EvidenceCrop({
+  evidence,
+  onExpired,
+  onOpen,
+}: EvidenceCropProps) {
   const [state, setState] = useState<CropState>("showing")
-  const caption = cropCaption(evidence)
-  const alt = `Thermal crop, ${groundSource(evidence)} ${formatUtcClock(evidence.observed_at)} UTC`
+  const alt = cropAlt(evidence)
 
   if (state === "reloading")
     return (
@@ -54,36 +40,29 @@ export function EvidenceCrop({ evidence, onExpired }: EvidenceCropProps) {
     return <div className={CROP_FRAME}>Image unavailable</div>
 
   return (
-    <Dialog>
-      <DialogTrigger asChild>
-        <Button
-          variant="ghost"
-          aria-label={`Enlarge ${alt}`}
-          className="h-[72px] w-24 shrink-0 rounded-[2px] border border-hairline p-0 hover:border-hairline-strong hover:bg-transparent dark:hover:bg-transparent"
-        >
-          <img
-            src={evidence.crop_url}
-            alt={alt}
-            onError={() =>
-              setState(
-                onExpired(evidence.evidence_id) ? "reloading" : "unavailable"
-              )
-            }
-            className="size-full rounded-[2px] object-cover"
-          />
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="w-auto max-w-[min(640px,calc(100%-2rem))] gap-3 rounded-[2px] border border-hairline-strong bg-surface-1 p-3 text-text-1 shadow-none ring-0 sm:max-w-[min(640px,calc(100%-2rem))]">
-        <DialogTitle className="sr-only">Thermal crop</DialogTitle>
-        <img
-          src={evidence.crop_url}
-          alt={alt}
-          className="h-auto w-full max-w-[640px] rounded-[2px]"
-        />
-        <DialogDescription className="pr-8 text-[13px] leading-4 text-text-2">
-          {caption}
-        </DialogDescription>
-      </DialogContent>
-    </Dialog>
+    <Button
+      variant="ghost"
+      aria-label={`Open ${alt}`}
+      onClick={(event) => onOpen(event.currentTarget)}
+      className="group relative h-[90px] w-[120px] shrink-0 cursor-zoom-in overflow-hidden rounded-[2px] border border-hairline p-0 hover:bg-transparent hover:outline hover:outline-1 hover:outline-primary focus-visible:outline focus-visible:outline-1 focus-visible:outline-primary dark:hover:bg-transparent"
+    >
+      <img
+        src={evidence.crop_url}
+        alt={alt}
+        onError={() =>
+          setState(
+            onExpired(evidence.evidence_id) ? "reloading" : "unavailable"
+          )
+        }
+        className="size-full object-cover"
+      />
+      <span
+        aria-hidden
+        className="absolute right-1 bottom-1 flex items-center gap-1 rounded-[2px] bg-surface-0/80 px-1 text-[13px] leading-4 text-text-1 opacity-0 transition-opacity duration-[110ms] group-hover:opacity-100 group-focus-visible:opacity-100"
+      >
+        <ZoomIn className="size-3" strokeWidth={1.5} />
+        Open
+      </span>
+    </Button>
   )
 }

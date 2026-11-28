@@ -130,3 +130,24 @@ export const newestFirst = (evidence: Evidence[]) =>
 
 export const isGround = (evidence: Evidence) =>
   evidence.sensor === "thermal-ground"
+
+export type GroundCrop = Evidence & { crop_url: string }
+
+export const hasCrop = (evidence: Evidence): evidence is GroundCrop =>
+  evidence.crop_url !== null
+
+export const groundCropsNewestFirst = (evidence: Evidence[]): GroundCrop[] =>
+  newestFirst(evidence.filter(isGround)).filter(hasCrop)
+
+export const cropTitle = (evidence: Evidence, observedAt: string) =>
+  `${kindLabel(evidence)} · ${groundSource(evidence)} · ${observedAt} UTC`
+
+export function cropDescription(evidence: Evidence): string {
+  const zScore =
+    evidence.magnitude_unit === "z"
+      ? `z ${evidence.magnitude.toFixed(1)}`
+      : null
+  return [groundVerdict(evidence), groundMeasures(evidence), zScore]
+    .filter((part): part is string => part !== null)
+    .join(" · ")
+}

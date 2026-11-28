@@ -210,6 +210,7 @@ describe("DetailPane pending (detail-header, status-line, spec-grid, evidence-se
 describe("DetailPane thermal crop (evidence-crop)", () => {
   const FIRST_CROP = "https://storage.example.org/crops/first.jpg"
   const FRESH_CROP = "https://storage.example.org/crops/fresh.jpg"
+  const OLDER_CROP = "https://storage.example.org/crops/older.jpg"
   const CROP_NAME = "Thermal crop, fp-edge-01 19:22 UTC"
 
   const addGroundCrop = () => {
@@ -229,28 +230,46 @@ describe("DetailPane thermal crop (evidence-crop)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Show list" }))
   }
 
-  it("opens the crop large with its caption and returns focus on Esc", async () => {
+  it("opens the clicked crop in the lightbox, steps with arrows and returns focus on Esc (crop-lightbox)", async () => {
     addGroundCrop()
+    const props = candidateOfRank(1).properties
+    props.evidence = [
+      ...props.evidence,
+      createThermalEvidence({
+        evidence_id: "ev-ground-older",
+        observed_at: "2026-11-28T19:10:00+00:00",
+        device_id: "fp-edge-02",
+        source: "device:fp-edge-02",
+        magnitude: 8.1,
+        crop_url: OLDER_CROP,
+        attrs: {
+          label: "hotspot",
+          verified: "static",
+          duration_s: 42,
+          hits: 6,
+        },
+      }),
+    ]
     renderPane(1)
     await openList()
     const trigger = await screen.findByRole("button", {
-      name: `Enlarge ${CROP_NAME}`,
+      name: "Open Thermal crop, fp-edge-02 19:10 UTC",
     })
     await userEvent.click(trigger)
-    const dialog = await screen.findByRole("dialog")
     expect(
-      within(dialog).getByRole("img", { name: CROP_NAME })
-    ).toHaveAttribute("src", FIRST_CROP)
-    expect(
-      within(dialog).getByText(
-        "Thermal ground · fp-edge-01 · 19:22 UTC · Hotspot · Static"
-      )
+      await screen.findByText("Thermal ground · fp-edge-02 · 28 Nov 19:10 UTC")
     ).toBeInTheDocument()
+    expect(
+      screen.getByText("Hotspot · Static · 42 s · 6 hits · z 8.1")
+    ).toBeInTheDocument()
+    expect(screen.getByText("2 / 2")).toBeInTheDocument()
+    await userEvent.keyboard("{ArrowLeft}")
+    expect(await screen.findByText("1 / 2")).toBeInTheDocument()
     await userEvent.keyboard("{Escape}")
     await waitFor(() =>
-      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      expect(screen.queryByText("1 / 2")).not.toBeInTheDocument()
     )
-    expect(trigger).toHaveFocus()
+    await waitFor(() => expect(trigger).toHaveFocus())
   })
 
   it("refetches the detail once when the presigned crop expires", async () => {
