@@ -23,6 +23,11 @@ open http://localhost:8080      # dashboard; Grafana http://localhost:3000
 `bootstrap` runs once per deploy: it applies migrations (under an advisory lock), creates the bucket and the JetStream
 stream. `api` and `worker` start only after it succeeds.
 
+Upgrading a running stack: run `bootstrap` (the migrations) first, then roll `api` and `worker`. From migration 005 on,
+`review_actions.seq`, `prev_hash` and `hash` are `NOT NULL`, so an old replica that still inserts reviews without them
+fails every review until it is replaced. The runner logs a warning when it applies a file that sorts before one that
+is already applied (a branch merged with a lower number); such a file runs after the newer ones.
+
 ## Frontend development
 
 Owners: Denys (frontend, `web/`), Andrii (backend, everything else under `ground/`).
@@ -71,12 +76,12 @@ Auth: **device** = per-device bearer token (`firepoint-ground device add`); **re
 | `GET /api/v1/candidates`, `/api/v1/candidates/{key}` | reader | inspection queue, one candidate with evidence and its review history |
 | `POST /api/v1/candidates/{key}/review` | writer | status change with `expected_revision` (409 on a stale revision) |
 | `GET /api/v1/surface` | reader | H3 probability surface |
-| `GET /api/v1/devices` | reader | devices with `last_heartbeat_at`, `heartbeat_age_s`, `state` (`online` / `degraded` / `offline` / `revoked`) and the last `status` |
+| `GET /api/v1/devices` | reader | devices with `last_heartbeat_at`, `heartbeat_age_s` and `state` (`online` / `degraded` / `offline` / `revoked`); operators also get the last heartbeat `status` (it holds the site position), anonymous readers do not |
 | `GET /api/v1/feeds` | reader | freshness of Sentinel-1/2/3: `last_observed_at`, `observations_in_window`, `last_import_at`, `expected_revisit_h`, `timeliness_h`, `state` |
 | `GET /api/v1/stats` | reader | evidence, active candidates, `pending` / `confirmed` / `rejected`, rejects, outbox depth |
 | `GET /api/v1/reviews` | reader | global audit feed, newest first: `?before=<seq>&limit=1..500&actor=&candidate=&to_status=` → `{items, next_before}` |
 | `GET /api/v1/reviews/head` | reader | `{seq, hash}` of the newest audit entry, for anchoring outside the database |
-| `GET /api/v1/reviews/verify` | reader | replays the chain from genesis → `{ok, checked, first_bad_seq}` |
+| `GET /api/v1/reviews/verify` | writer | replays the chain from genesis over a cursor → `{ok, checked, first_bad_seq, anchored}`; `?anchor_seq=&anchor_hash=` checks it against a head recorded elsewhere |
 | `GET /api/v1/stream` | reader | SSE: candidate, review, surface and Monte Carlo updates |
 
 ### Audit chain
@@ -104,9 +109,15 @@ trigger intact. Leaving legacy rows with a NULL hash would leave the oldest deci
 make every verifier special-case them.
 
 The chain makes edits detectable, not impossible: anyone who can write to the database can rewrite a suffix and
-recompute it. Publish `GET /api/v1/reviews/head` somewhere the database writer cannot reach (operator log, a
-ticket, a second system) and compare later. Each append logs the head at INFO (`audit chain head`, `seq`, `hash`)
-and sets the gauge `fp_audit_chain_seq`.
+recompute it, or drop the newest rows, and the remaining chain still verifies. Only a head anchored **outside the
+database** catches that: record `GET /api/v1/reviews/head` where the database writer cannot reach it (operator log,
+a ticket, a second system) and pass it back as `verify?anchor_seq=<seq>&anchor_hash=<hash>`. A missing tail then
+reports `first_bad_seq = <first missing seq>`, a rewritten history reports the anchored seq. Each append logs the head
+at INFO (`audit chain head`, `seq`, `hash`) and sets the gauge `fp_audit_chain_seq`. `TRUNCATE` is refused by a
+statement trigger (migration 007), alongside the row trigger that refuses UPDATE and DELETE.
+
+Fusion locks each candidate row (`FOR UPDATE`) and re-reads its status before rewriting it, so a review committed
+while a re-fusion runs is kept, and a reopen is recorded with the status it actually replaced.
 
 ### Feed freshness
 
@@ -138,7 +149,7 @@ dashboard sees fps, latency, queue depth, link and suppression counters without 
 | Operator decisions survive re-fusion | `identity.assign` maps fresh clusters onto persisted `candidate_key`s; reviewed candidates win merges |
 | Rejected but new evidence arrives | Reopened to `pending_review`, system entry in the audit |
 | Concurrent reviews | Optimistic concurrency (`expected_revision`, HTTP 409) |
-| Audit | `review_actions` is append-only (trigger refuses UPDATE/DELETE) and SHA-256 hash-chained; `/api/v1/reviews/verify` replays it |
+| Audit | `review_actions` is append-only (triggers refuse UPDATE, DELETE and TRUNCATE) and SHA-256 hash-chained; `/api/v1/reviews/verify` replays it |
 | Blobs | Content-addressed sha256 keys, immutable; presigned GET with TTL for the browser |
 | Auth | Per-device argon2id tokens (revocable one by one, verify cached 5 min); operator tokens compared in constant time |
 | Horizontal scale | API is stateless (2 replicas in compose); worker replicas serialise on `pg_advisory_xact_lock` |
@@ -179,4 +190,13 @@ dashboard sees fps, latency, queue depth, link and suppression counters without 
 ```bash
 uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python -e .. -e ".[dev]"
 .venv/bin/pytest -q && .venv/bin/ruff check src tests
+```
+
+`tests/test_db.py` needs a PostGIS server it may create and drop databases on; it is skipped otherwise. Never point it
+at the compose stack:
+
+```bash
+docker run -d --rm --name fp-test-pg -e POSTGRES_USER=fp -e POSTGRES_PASSWORD=throwaway -p 127.0.0.1:55432:5432 --tmpfs /var/lib/postgresql/data postgis/postgis:16-3.5
+FP_TEST_DATABASE_URL=postgresql://fp:throwaway@127.0.0.1:55432/fp .venv/bin/pytest -q tests/test_db.py
+docker rm -f fp-test-pg
 ```
