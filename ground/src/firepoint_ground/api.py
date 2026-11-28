@@ -11,19 +11,21 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Scope
 
-from . import __version__, bus, service
+from . import __version__, audit, bus, feeds, heartbeat, service
 from .auth import DeviceAuth, OperatorAuth, Principal, bearer
 from .auth_routes import NO_STORE, build_auth_router
 from .db import create_pool
 from .entra import EntraClient
 from .mock_entra import MockEntraClient
-from .schemas import BatchReply, EvidenceBatch, ImportReply, ReviewIn, ReviewOut, ScreenImport
+from .schemas import BatchReply, EvidenceBatch, Heartbeat, HeartbeatReply, ImportReply, ReviewIn, ReviewOut, ScreenImport
 from .sessions import WRITER, CookieNames, PgSessionStore, SessionStore
 from .settings import Settings, get_settings
 from .storage import ObjectStore
@@ -95,6 +97,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.nc, app.state.js = await bus.connect(s.nats_url, "firepoint-api")
     await bus.ensure_stream(app.state.js, s.nats_stream, s.nats_max_age_s)
     app.state.broadcaster = Broadcaster()
+    async with app.state.pool.acquire() as conn:
+        await audit.head(conn)
 
     async def on_msg(msg) -> None:
         app.state.broadcaster.publish(msg.subject.removeprefix("firepoint."), msg.data.decode())
@@ -136,6 +140,22 @@ def _parse_bbox(bbox: str | None) -> tuple[float, float, float, float] | None:
     if len(parts) != 4 or parts[0] > parts[2] or parts[1] > parts[3]:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "bbox must be minLon,minLat,maxLon,maxLat")
     return parts  # type: ignore[return-value]
+
+
+async def _read_heartbeat(request: Request) -> Heartbeat:
+    too_large = HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"heartbeat body is limited to {heartbeat.MAX_HEARTBEAT_BYTES} bytes")
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > heartbeat.MAX_HEARTBEAT_BYTES:
+        raise too_large
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > heartbeat.MAX_HEARTBEAT_BYTES:
+            raise too_large
+    try:
+        return Heartbeat.model_validate_json(bytes(body))
+    except ValidationError as e:
+        raise RequestValidationError(e.errors(include_url=False, include_input=False)) from e
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -217,6 +237,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ip = request.client.host if request.client else None
         return await service.ingest_batch(st.pool, st.store, body.items, device_id=body.device_id, client_ip=ip, max_crop_bytes=s.max_crop_bytes)
 
+    @app.post("/api/v1/devices/heartbeat", response_model=HeartbeatReply)
+    async def device_heartbeat(request: Request):
+        beat = await _read_heartbeat(request)
+        header_id = request.headers.get("x-device-id")
+        if header_id and header_id != beat.device_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "X-Device-Id does not match body.device_id")
+        ip = request.client.host if request.client else None
+        async with request.app.state.pool.acquire() as conn:
+            await request.app.state.device_auth.verify(conn, beat.device_id, bearer(request))
+            return await heartbeat.record_heartbeat(conn, beat, ip)
+
     @app.post("/api/v1/screens:import", response_model=ImportReply)
     async def screens_import(body: ScreenImport, request: Request, who: Principal = Depends(writer)):
         st = request.app.state
@@ -263,12 +294,47 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await service.surface(request.app.state.pool, _parse_bbox(bbox), min_p, limit)
 
     @app.get("/api/v1/devices")
-    async def devices(request: Request, _: Principal = Depends(reader)):
-        return await service.list_devices(request.app.state.pool)
+    async def devices(request: Request, who: Principal = Depends(reader)):
+        return await service.list_devices(request.app.state.pool, include_diagnostics=who.kind == "operator")
 
     @app.get("/api/v1/stats")
     async def stats(request: Request, _: Principal = Depends(reader)):
         return await service.stats(request.app.state.pool)
+
+    @app.get("/api/v1/feeds")
+    async def satellite_feeds(request: Request, _: Principal = Depends(reader)):
+        return await feeds.list_feeds(request.app.state.pool, feeds.expectations_from(s), s.fusion_window_days)
+
+    @app.get("/api/v1/reviews")
+    async def reviews(
+        request: Request,
+        before: int | None = Query(None, ge=1),
+        limit: int = Query(100, ge=1, le=500),
+        actor: str | None = Query(None, max_length=200),
+        candidate: uuid.UUID | None = Query(None),
+        to_status: str | None = Query(None, pattern="^(pending_review|confirmed|rejected)$"),
+        _: Principal = Depends(reader),
+    ):
+        filters = audit.ReviewFilter(before=before, actor=actor, candidate=str(candidate) if candidate else None, to_status=to_status)
+        return await audit.list_reviews(request.app.state.pool, filters, limit)
+
+    @app.get("/api/v1/reviews/head")
+    async def reviews_head(request: Request, _: Principal = Depends(reader)):
+        async with request.app.state.pool.acquire() as conn:
+            return await audit.head(conn)
+
+    @app.get("/api/v1/reviews/verify")
+    async def reviews_verify(
+        request: Request,
+        anchor_seq: int | None = Query(None, ge=1, description="seq of a head recorded outside the database"),
+        anchor_hash: str | None = Query(None, pattern="^[0-9a-f]{64}$", description="hash recorded with anchor_seq"),
+        _: Principal = Depends(writer),
+    ):
+        if (anchor_seq is None) != (anchor_hash is None):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "anchor_seq and anchor_hash go together")
+        anchor = audit.Anchor(anchor_seq, bytes.fromhex(anchor_hash)) if anchor_seq is not None and anchor_hash is not None else None
+        verdict = await audit.verify(request.app.state.pool, anchor)
+        return {"ok": verdict.ok, "checked": verdict.checked, "first_bad_seq": verdict.first_bad_seq, "anchored": anchor is not None}
 
     @app.get("/api/v1/whoami")
     async def whoami(who: Principal = Depends(signed_in)):

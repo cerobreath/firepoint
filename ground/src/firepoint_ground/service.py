@@ -13,7 +13,8 @@ from shapely.geometry import shape
 
 from firepoint_eo.contract import SCHEMA_VERSION, Evidence, Sensor, stable_id
 
-from . import bus
+from . import audit, bus
+from .heartbeat import liveness
 from .schemas import BatchReply, ImportReply, ReviewOut
 from .storage import ObjectStore
 
@@ -298,7 +299,7 @@ async def get_candidate(pool: asyncpg.Pool, store: ObjectStore, key: str) -> dic
         if r is None:
             raise NotFoundError(key)
         ev = await _evidence_for(conn, store, [key])
-        hist = await conn.fetch("SELECT from_status, to_status, actor, note, at FROM review_actions WHERE candidate_key = $1::uuid ORDER BY at, id", key)
+        hist = await conn.fetch("SELECT from_status, to_status, actor, note, at FROM review_actions WHERE candidate_key = $1::uuid ORDER BY seq", key)
     f = _feature(r, ev.get(key, []))
     f["properties"]["reviews"] = [{**dict(h), "at": _iso(h["at"])} for h in hist]
     return f
@@ -319,32 +320,31 @@ async def review(pool: asyncpg.Pool, key: str, new_status: str, note: str | None
             key,
             new_status,
         )
-        await conn.execute(
-            "INSERT INTO review_actions(candidate_key, from_status, to_status, actor, note) VALUES ($1::uuid, $2, $3, $4, $5)",
-            key,
-            cur["status"],
-            new_status,
-            actor,
-            note,
-        )
+        audit_entry = await audit.append_review(conn, candidate_key=key, from_status=cur["status"], to_status=new_status, actor=actor, note=note)
         await bus.enqueue(
             conn,
             bus.CANDIDATE_REVIEWED,
             {"candidate_key": key, "from": cur["status"], "to": new_status, "actor": actor, "revision": r["revision"]},
             msg_id=f"rv:{key}:{r['revision']}",
         )
+    audit.announce_head(audit_entry)
     REVIEWS.labels(new_status).inc()
     return ReviewOut(candidate_key=key, status=new_status, revision=r["revision"], status_changed_at=r["status_changed_at"])
 
 
-async def list_devices(pool: asyncpg.Pool) -> list[dict]:
+async def list_devices(pool: asyncpg.Pool, *, include_diagnostics: bool) -> list[dict]:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT d.device_id, d.label, d.created_at, d.revoked_at, d.last_seen_at,
+            """SELECT d.device_id, d.label, d.created_at, d.revoked_at, d.last_seen_at, d.last_heartbeat_at,
+                      extract(epoch FROM now() - d.last_heartbeat_at)::float8 AS heartbeat_age_s, d.status,
                       (SELECT count(*) FROM evidence e WHERE e.device_id = d.device_id AND e.ingested_at > now() - interval '24 hours') AS evidence_24h
                FROM devices d ORDER BY d.device_id"""
         )
-    return [dict(r) for r in rows]
+    devices = [{**dict(r), "state": liveness(r["heartbeat_age_s"], r["revoked_at"] is not None)} for r in rows]
+    if not include_diagnostics:
+        for device in devices:
+            del device["status"]
+    return devices
 
 
 async def stats(pool: asyncpg.Pool) -> dict:
@@ -353,6 +353,8 @@ async def stats(pool: asyncpg.Pool) -> dict:
             """SELECT (SELECT count(*) FROM evidence) AS evidence,
                       (SELECT count(*) FROM candidates WHERE active) AS candidates,
                       (SELECT count(*) FROM candidates WHERE active AND status = 'pending_review') AS pending,
+                      (SELECT count(*) FROM candidates WHERE active AND status = 'confirmed') AS confirmed,
+                      (SELECT count(*) FROM candidates WHERE active AND status = 'rejected') AS rejected,
                       (SELECT count(*) FROM ingest_rejects) AS rejects,
                       (SELECT count(*) FROM event_outbox) AS outbox,
                       (SELECT max(ingested_at) FROM evidence) AS last_ingest"""

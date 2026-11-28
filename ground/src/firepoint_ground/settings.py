@@ -57,6 +57,13 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
+    feed_s1_revisit_h: float = 144.0
+    feed_s1_timeliness_h: float = 3.0
+    feed_s2_revisit_h: float = 120.0
+    feed_s2_timeliness_h: float = 8.0
+    feed_s3_revisit_h: float = 24.0
+    feed_s3_timeliness_h: float = 3.0
+
     @field_validator("s3_public_endpoint", "public_origin", "entra_authority")
     @classmethod
     def _strip(cls, v: str) -> str:

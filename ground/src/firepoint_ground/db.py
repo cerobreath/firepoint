@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 
 import asyncpg
+
+from .audit import backfill_chain
 
 log = logging.getLogger(__name__)
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 _MIGRATION_LOCK = 0x46504D31
+
+MigrationStep = Callable[[asyncpg.Connection], Awaitable[object]]
+PYTHON_STEPS: dict[str, MigrationStep] = {"005_audit_chain.sql": backfill_chain}
 
 
 async def _init_conn(conn: asyncpg.Connection) -> None:
@@ -28,6 +34,10 @@ def _migration_files(directory: Path) -> list[Path]:
     return files
 
 
+def applied_after(version: str, applied: set[str]) -> list[str]:
+    return sorted(v for v in applied if v > version)
+
+
 async def migrate(dsn: str, directory: Path | None = None) -> list[str]:
     directory = directory or MIGRATIONS_DIR
     conn = await asyncpg.connect(dsn)
@@ -39,8 +49,12 @@ async def migrate(dsn: str, directory: Path | None = None) -> list[str]:
         for f in _migration_files(directory):
             if f.name in done:
                 continue
+            if newer := applied_after(f.name, done):
+                log.warning("applying a migration that sorts before already applied ones", extra={"version": f.name, "applied_after": newer})
             async with conn.transaction():
                 await conn.execute(f.read_text())
+                if step := PYTHON_STEPS.get(f.name):
+                    await step(conn)
                 await conn.execute("INSERT INTO schema_migrations(version) VALUES ($1)", f.name)
             applied_now.append(f.name)
             log.info("migration applied", extra={"version": f.name})
