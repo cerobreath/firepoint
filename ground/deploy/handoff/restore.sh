@@ -21,7 +21,7 @@ echo "1/6 postgres: start and recreate the database"
 
 echo "2/6 postgres: schema, sanitized devices, data, constraints"
 "${DC[@]}" exec -T postgres pg_restore -U firepoint -d firepoint --no-owner --no-privileges --section=pre-data <"$SNAP/firepoint.pgdump"
-"${DC[@]}" exec -T postgres psql -U firepoint -d firepoint -v ON_ERROR_STOP=1 -c "COPY devices FROM STDIN WITH (FORMAT csv, HEADER true)" <"$SNAP/devices.sanitized.csv"
+"${DC[@]}" exec -T postgres psql -U firepoint -d firepoint -v ON_ERROR_STOP=1 -c "COPY devices (device_id, label, token_hash, created_at, revoked_at, last_seen_at, last_ip) FROM STDIN WITH (FORMAT csv, HEADER true)" <"$SNAP/devices.sanitized.csv"
 "${DC[@]}" exec -T postgres pg_restore -U firepoint -d firepoint --no-owner --no-privileges --section=data --disable-triggers <"$SNAP/firepoint.pgdump"
 "${DC[@]}" exec -T postgres pg_restore -U firepoint -d firepoint --no-owner --no-privileges --section=post-data <"$SNAP/firepoint.pgdump"
 
