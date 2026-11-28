@@ -1,26 +1,12 @@
-import { ChevronDown } from "lucide-react"
 import { useState } from "react"
 
-import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 import type { CandidateDetailProperties } from "@/types/api"
+import type { CoordinateFormat } from "@/utils/coordinates"
 
-import {
-  COORDINATE_FORMATS,
-  type CoordinateFormat,
-  formatPosition,
-  formatUncertainty,
-} from "../utils/coordinates"
+import { formatPosition, formatUncertainty } from "../utils/coordinates"
 
-const isCoordinateFormat = (value: string): value is CoordinateFormat =>
-  COORDINATE_FORMATS.some((format) => format === value)
+import { CoordinateFormatMenu } from "./coordinate-format-menu"
 
 function scoreRange(mc: CandidateDetailProperties["mc"]) {
   if (mc?.score_p10 === undefined || mc.score_p90 === undefined) return null
@@ -44,43 +30,6 @@ function Spec({
       <dd className="text-lg leading-6 text-text-1">{value}</dd>
       {sub && <dd className="text-xs leading-4 text-text-2">{sub}</dd>}
     </div>
-  )
-}
-
-function CoordinateFormatMenu({
-  format,
-  onFormatChange,
-}: {
-  format: CoordinateFormat
-  onFormatChange: (format: CoordinateFormat) => void
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          variant="ghost"
-          aria-label={`Coordinate format: ${format}`}
-          className="h-[18px] gap-0.5 rounded-[2px] border border-hairline px-1.5 text-xs leading-4 font-normal text-text-1 hover:bg-surface-3"
-        >
-          {format}
-          <ChevronDown className="size-3" strokeWidth={1.5} />
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-auto min-w-20">
-        <DropdownMenuRadioGroup
-          value={format}
-          onValueChange={(value) => {
-            if (isCoordinateFormat(value)) onFormatChange(value)
-          }}
-        >
-          {COORDINATE_FORMATS.map((option) => (
-            <DropdownMenuRadioItem key={option} value={option}>
-              {option}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
   )
 }
 

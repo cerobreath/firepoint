@@ -150,12 +150,15 @@ describe("evidence formatting", () => {
 })
 
 describe("coordinates", () => {
-  it("formats decimal degrees and DMS", () => {
+  it("formats decimal degrees, DMS and MGRS", () => {
     expect(formatPosition([30.687317, 49.741201], "DD")).toBe(
       "49.7412, 30.6873"
     )
     expect(formatPosition([30.687317, 49.741201], "DMS")).toBe(
       "49°44′28.3″N 30°41′14.3″E"
+    )
+    expect(formatPosition([30.687317, 49.741201], "MGRS")).toBe(
+      "36U UA 33376 12423"
     )
     expect(formatUncertainty(15)).toBe("±15 m")
     expect(formatUncertainty(1000)).toBe("±1 km")

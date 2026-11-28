@@ -135,6 +135,23 @@ describe("DetailPane pending (detail-header, status-line, spec-grid, evidence-se
     ).toBeInTheDocument()
   })
 
+  it("offers DD, DMS and MGRS for the location", async () => {
+    renderPane(1)
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Coordinate format: DD" })
+    )
+    expect(
+      (await screen.findAllByRole("menuitemradio")).map(
+        (item) => item.textContent
+      )
+    ).toEqual(["DD", "DMS", "MGRS"])
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "MGRS" }))
+    expect(await screen.findByText("36U UA 33376 12423")).toBeInTheDocument()
+    expect(
+      screen.getByRole("button", { name: "Coordinate format: MGRS" })
+    ).toBeInTheDocument()
+  })
+
   it("toggles the evidence between timeline and list", async () => {
     renderPane(1)
     await userEvent.click(

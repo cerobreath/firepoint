@@ -1,21 +1,8 @@
-import { ChevronDown } from "lucide-react"
-
-import { Button } from "@/components/ui/button"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import {
-  COORDINATE_FORMATS,
-  type CoordinateFormat,
-  formatCoordinate,
-  isCoordinateFormat,
-} from "@/utils/coordinates"
+import { type CoordinateFormat, formatCoordinate } from "@/utils/coordinates"
 
 import type { ScaleBar } from "../utils/scale-bar"
+
+import { CoordinateFormatMenu } from "./coordinate-format-menu"
 
 type MapStatusBarProps = {
   position: { lng: number; lat: number } | null
@@ -35,34 +22,7 @@ export function MapStatusBar({
       <output aria-label="Cursor position" className="tabular-nums">
         {position ? formatCoordinate(format, position.lng, position.lat) : ""}
       </output>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            aria-label={`Coordinate format ${format}`}
-            className="h-[18px] gap-0.5 rounded-xs border-hairline bg-transparent px-1 text-[13px] leading-4 font-normal text-text-2 dark:bg-transparent [&_svg:not([class*='size-'])]:size-3"
-          >
-            {format}
-            <ChevronDown aria-hidden />
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" side="top" className="min-w-24">
-          <DropdownMenuRadioGroup
-            value={format}
-            onValueChange={(value) => {
-              if (isCoordinateFormat(value)) onFormatChange(value)
-            }}
-          >
-            {COORDINATE_FORMATS.map((option) => (
-              <DropdownMenuRadioItem key={option} value={option}>
-                {option}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <CoordinateFormatMenu format={format} onFormatChange={onFormatChange} />
       <div className="flex items-center gap-1.5">
         <svg
           aria-hidden

@@ -314,9 +314,9 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     await userEvent.click(button)
     expect(getCurrentPosition).toHaveBeenCalled()
     await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"))
-    expect(
-      mapCalls.find((c) => c.method === "easeTo")?.args[0]
-    ).toMatchObject({ center: [31.2893, 51.4982] })
+    expect(mapCalls.find((c) => c.method === "easeTo")?.args[0]).toMatchObject({
+      center: [31.2893, 51.4982],
+    })
     expect(await screen.findByLabelText("Your location")).toBeInTheDocument()
     vi.unstubAllGlobals()
   })
@@ -326,7 +326,7 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     const position = await screen.findByLabelText("Cursor position")
     await waitFor(() => expect(position).toHaveTextContent("50.3000, 30.6000"))
     await userEvent.click(
-      screen.getByRole("button", { name: "Coordinate format DD" })
+      screen.getByRole("button", { name: "Coordinate format: DD" })
     )
     await userEvent.click(
       await screen.findByRole("menuitemradio", { name: "DMS" })

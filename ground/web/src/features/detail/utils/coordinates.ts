@@ -1,6 +1,4 @@
-export type CoordinateFormat = "DD" | "DMS"
-
-export const COORDINATE_FORMATS: CoordinateFormat[] = ["DD", "DMS"]
+import { type CoordinateFormat, formatMgrs } from "@/utils/coordinates"
 
 const DD_DIGITS = 4
 const METRES_PER_KM = 1000
@@ -19,8 +17,10 @@ export function formatPosition(
   [lon, lat]: readonly [number, number],
   format: CoordinateFormat
 ): string {
+  const decimal = `${lat.toFixed(DD_DIGITS)}, ${lon.toFixed(DD_DIGITS)}`
   if (format === "DMS") return `${dms(lat, "N", "S")} ${dms(lon, "E", "W")}`
-  return `${lat.toFixed(DD_DIGITS)}, ${lon.toFixed(DD_DIGITS)}`
+  if (format === "MGRS") return formatMgrs(lon, lat) ?? decimal
+  return decimal
 }
 
 export function formatUncertainty(metres: number): string {
