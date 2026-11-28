@@ -1,0 +1,226 @@
+import userEvent from "@testing-library/user-event"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { THEME_STORAGE_KEY } from "@/hooks/use-app-theme"
+import { getOperatorToken } from "@/lib/auth"
+import { assignLocation } from "@/lib/navigation"
+import { createDevice } from "@/testing/data-generators"
+import {
+  FakeEventSource,
+  installFakeEventSource,
+} from "@/testing/mocks/event-source"
+import { db, entraViewer, LOGOUT_URL, resetDb } from "@/testing/mocks/handlers"
+import { act, renderApp, screen, waitFor, within } from "@/testing/test-utils"
+
+vi.mock("maplibre-gl", async () =>
+  (await import("@/testing/mocks/maplibre")).createMaplibreMock()
+)
+vi.mock("@/lib/navigation", () => ({ assignLocation: vi.fn() }))
+
+const NOW = Date.parse("2026-11-28T15:02:41.000Z")
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] })
+  vi.setSystemTime(NOW)
+  installFakeEventSource()
+  resetDb()
+  localStorage.removeItem(THEME_STORAGE_KEY)
+  vi.mocked(assignLocation).mockClear()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+const primaryNav = () => screen.findByRole("navigation", { name: "Primary" })
+const dataAge = () => screen.findByRole("list", { name: "Data age" })
+const openAccountMenu = async (name = "Olena Kovalenko") =>
+  userEvent.click(
+    await screen.findByRole("button", { name: `Account: ${name}` })
+  )
+
+describe("global-bar navigation (primary-nav)", () => {
+  it("marks Map active on / and moves the mark when the operator navigates", async () => {
+    const { router } = renderApp("/")
+    const nav = within(await primaryNav())
+    expect(nav.getByRole("link", { name: "Map" })).toHaveAttribute(
+      "aria-current",
+      "page"
+    )
+    expect(nav.getAllByRole("link").map((link) => link.textContent)).toEqual([
+      "Map",
+      "List",
+      "Sensors",
+      "Audit log",
+    ])
+    await userEvent.click(nav.getByRole("link", { name: "Audit log" }))
+    await waitFor(() => expect(router.state.location.pathname).toBe("/audit"))
+    await waitFor(() =>
+      expect(nav.getByRole("link", { name: "Audit log" })).toHaveAttribute(
+        "aria-current",
+        "page"
+      )
+    )
+    expect(nav.getByRole("link", { name: "Map" })).not.toHaveAttribute(
+      "aria-current"
+    )
+    expect(
+      await screen.findByRole("heading", { name: "Audit log" })
+    ).toBeInTheDocument()
+  })
+
+  it.each([
+    ["/list", "Detections list"],
+    ["/sensors", "Sensors"],
+  ])("renders the shell around %s", async (url, heading) => {
+    renderApp(url)
+    expect(
+      await screen.findByRole("heading", { name: heading })
+    ).toBeInTheDocument()
+    expect(await primaryNav()).toBeInTheDocument()
+  })
+})
+
+describe("utc-clock", () => {
+  it("shows HH:MM:SS UTC and ticks every second", async () => {
+    renderApp("/list")
+    const clock = await screen.findByLabelText("Current time UTC")
+    expect(clock).toHaveTextContent("15:02:41 UTC")
+    vi.setSystemTime(NOW + 1000)
+    await waitFor(() => expect(clock).toHaveTextContent("15:02:42 UTC"), {
+      timeout: 2000,
+    })
+  })
+})
+
+describe("data-age", () => {
+  it("reads feed ages and flags the overdue one", async () => {
+    renderApp("/list")
+    const list = await dataAge()
+    await waitFor(() =>
+      expect(within(list).getAllByRole("listitem")).toHaveLength(3)
+    )
+    const [radar, optical, thermal] = within(list).getAllByRole("listitem")
+    expect(radar).toHaveTextContent(/^Radar10 h$/)
+    expect(optical).toHaveTextContent(/^Optical12 h$/)
+    expect(thermal).toHaveTextContent("Thermal3 d, overdue")
+    expect(radar).not.toHaveTextContent("overdue")
+  })
+
+  it("adds ground nodes only when a node is not online", async () => {
+    resetDb({
+      devices: [
+        createDevice({ device_id: "fp-edge-01", state: "online" }),
+        createDevice({ device_id: "fp-edge-02", state: "offline" }),
+        createDevice({ device_id: "fp-edge-03", state: "revoked" }),
+      ],
+    })
+    renderApp("/list")
+    expect(
+      await within(await dataAge()).findByText("Ground nodes")
+    ).toBeInTheDocument()
+    expect(within(await dataAge()).getByText("1/2")).toBeInTheDocument()
+  })
+
+  it("adds a stale Updates item while the stream is reconnecting", async () => {
+    renderApp("/list")
+    const list = await dataAge()
+    act(() => FakeEventSource.latest().open())
+    expect(within(list).queryByText("Updates")).not.toBeInTheDocument()
+    vi.setSystemTime(NOW + 5 * 60_000)
+    act(() => FakeEventSource.latest().fail())
+    const updates = await within(list).findByText("Updates")
+    await waitFor(
+      () =>
+        expect(updates.closest("li")).toHaveTextContent(
+          "Updates5 min, overdue"
+        ),
+      { timeout: 2000 }
+    )
+    act(() => FakeEventSource.latest().open())
+    await waitFor(() =>
+      expect(within(list).queryByText("Updates")).not.toBeInTheDocument()
+    )
+  })
+})
+
+describe("global-search", () => {
+  it("focuses on / and mirrors the query into ?q=", async () => {
+    const { router } = renderApp("/list")
+    const search = await screen.findByRole("searchbox", {
+      name: "Search by ID, place or MGRS",
+    })
+    await userEvent.keyboard("/")
+    expect(search).toHaveFocus()
+    await userEvent.type(search, "#04")
+    await waitFor(() => expect(router.state.location.search).toBe("?q=%2304"))
+    expect(search).toHaveValue("#04")
+  })
+})
+
+describe("account-menu", () => {
+  it("shows the operator role and switches the theme to day, persisted", async () => {
+    renderApp("/list")
+    await openAccountMenu()
+    const menu = await screen.findByRole("menu")
+    expect(within(menu).getByText("Operator")).toBeInTheDocument()
+    expect(document.documentElement).toHaveClass("dark")
+    await userEvent.click(within(menu).getByRole("radio", { name: "Day" }))
+    expect(document.documentElement).toHaveClass("light")
+    expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("light")
+    expect(within(menu).getByRole("radio", { name: "Day" })).toHaveAttribute(
+      "data-state",
+      "on"
+    )
+  })
+
+  it("calls a reader a viewer", async () => {
+    renderApp("/list", { as: "nobody" })
+    db.session = entraViewer
+    await openAccountMenu(entraViewer.name)
+    expect(
+      within(await screen.findByRole("menu")).getByText("Viewer")
+    ).toBeInTheDocument()
+  })
+
+  it("sign out posts the logout with the CSRF header and follows logout_url", async () => {
+    renderApp("/list")
+    await openAccountMenu()
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Sign out" })
+    )
+    await waitFor(() => expect(assignLocation).toHaveBeenCalledWith(LOGOUT_URL))
+    const logout = db.requests.find((r) =>
+      r.url.endsWith("/api/v1/auth/logout")
+    )
+    expect(logout?.method).toBe("POST")
+    expect(logout?.headers.get("x-requested-with")).toBe("fetch")
+  })
+
+  it("sign out drops a static token locally and returns to sign-in", async () => {
+    const { router } = renderApp("/list", { as: "token" })
+    await openAccountMenu("operator")
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Sign out" })
+    )
+    await waitFor(() => expect(router.state.location.pathname).toBe("/sign-in"))
+    expect(getOperatorToken()).toBeNull()
+    expect(assignLocation).not.toHaveBeenCalled()
+    expect(db.requests).toEqual([])
+  })
+
+  it("switch account ends the session and returns here after sign-in", async () => {
+    const { router } = renderApp("/sensors")
+    await openAccountMenu()
+    await userEvent.click(
+      await screen.findByRole("menuitem", { name: "Switch account" })
+    )
+    await waitFor(() => expect(router.state.location.pathname).toBe("/sign-in"))
+    expect(router.state.location.search).toBe("?return_to=%2Fsensors")
+    expect(assignLocation).not.toHaveBeenCalled()
+    expect(db.requests.some((r) => r.url.endsWith("/api/v1/auth/logout"))).toBe(
+      true
+    )
+  })
+})

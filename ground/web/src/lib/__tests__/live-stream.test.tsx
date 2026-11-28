@@ -3,6 +3,10 @@ import { act, render, screen, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import {
+  FakeEventSource,
+  installFakeEventSource,
+} from "@/testing/mocks/event-source"
 import { createTestQueryClient } from "@/testing/test-utils"
 import type { StreamPayloads } from "@/types/stream"
 
@@ -15,41 +19,10 @@ import {
   useStreamEvent,
 } from "../live-stream"
 
-class FakeEventSource {
-  static instances: FakeEventSource[] = []
-  url: string
-  onerror: (() => void) | null = null
-  closed = false
-  private listeners = new Map<string, ((event: MessageEvent) => void)[]>()
-
-  constructor(url: string) {
-    this.url = url
-    FakeEventSource.instances.push(this)
-  }
-
-  addEventListener(type: string, listener: (event: MessageEvent) => void) {
-    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
-  }
-
-  emit(type: string, data: unknown) {
-    const message = new MessageEvent(type, { data: JSON.stringify(data) })
-    this.listeners.get(type)?.forEach((listener) => listener(message))
-  }
-
-  fail() {
-    this.onerror?.()
-  }
-
-  close() {
-    this.closed = true
-  }
-}
-
 const stream = () => FakeEventSource.instances[0]
 
 beforeEach(() => {
-  FakeEventSource.instances = []
-  vi.stubGlobal("EventSource", FakeEventSource)
+  installFakeEventSource()
 })
 
 afterEach(() => {

@@ -1,0 +1,50 @@
+import { Search } from "lucide-react"
+import { useEffect, useRef } from "react"
+
+import { Input } from "@/components/ui/input"
+import { Kbd } from "@/components/ui/kbd"
+import { useSearchQuery } from "@/hooks/use-search-query"
+
+const FOCUS_KEY = "/"
+
+const isTypingTarget = (target: EventTarget | null) =>
+  target instanceof HTMLElement &&
+  (target.isContentEditable ||
+    !!target.closest("input, textarea, select, [contenteditable='true']"))
+
+export function GlobalSearch() {
+  const [query, setQuery] = useSearchQuery()
+  const input = useRef<HTMLInputElement>(null)
+
+  useEffect(() => {
+    const focusOnSlash = (event: KeyboardEvent) => {
+      if (event.key !== FOCUS_KEY || event.metaKey || event.ctrlKey) return
+      if (event.altKey || isTypingTarget(event.target)) return
+      event.preventDefault()
+      input.current?.focus()
+    }
+    window.addEventListener("keydown", focusOnSlash)
+    return () => window.removeEventListener("keydown", focusOnSlash)
+  }, [])
+
+  return (
+    <search className="flex h-8 w-[280px] shrink-0 items-center gap-2 rounded-xs border border-hairline bg-surface-2 pr-1.5 pl-2.5 focus-within:border-hairline-strong">
+      <Search aria-hidden className="size-3.5 shrink-0 text-text-2" />
+      <Input
+        ref={input}
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") event.currentTarget.blur()
+        }}
+        aria-label="Search by ID, place or MGRS"
+        placeholder="Search by ID, place or MGRS"
+        className="h-full rounded-none border-0 bg-transparent px-0 text-[15px] text-text-1 placeholder:text-text-2 focus-visible:ring-0 md:text-[15px] dark:bg-transparent"
+      />
+      <Kbd className="size-5 rounded-xs border border-hairline-strong bg-transparent text-xs font-normal text-text-2">
+        {FOCUS_KEY}
+      </Kbd>
+    </search>
+  )
+}

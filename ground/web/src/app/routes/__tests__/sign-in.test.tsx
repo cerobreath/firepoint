@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { getOperatorToken } from "@/lib/auth"
 import { assignLocation } from "@/lib/navigation"
-import { db, LOGOUT_URL, resetDb } from "@/testing/mocks/handlers"
+import { db, resetDb } from "@/testing/mocks/handlers"
 import { renderApp, screen, waitFor, within } from "@/testing/test-utils"
 
 vi.mock("maplibre-gl", async () =>
@@ -169,32 +169,6 @@ describe("sign-in route (require-auth, sign-in-actions, microsoft-sign-in-button
     await waitFor(() => expect(router.state.location.pathname).toBe("/"))
     expect(router.state.location.search).toBe("?filter=all")
     expect(getOperatorToken()).toBe(db.operatorToken)
-  })
-})
-
-describe("account-chip sign-out", () => {
-  it("posts the logout with the CSRF header and follows logout_url", async () => {
-    renderApp("/")
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Sign out" })
-    )
-    await waitFor(() => expect(assignLocation).toHaveBeenCalledWith(LOGOUT_URL))
-    const logout = db.requests.find((r) =>
-      r.url.endsWith("/api/v1/auth/logout")
-    )
-    expect(logout?.method).toBe("POST")
-    expect(logout?.headers.get("x-requested-with")).toBe("fetch")
-  })
-
-  it("drops a static token locally and returns to sign-in", async () => {
-    const { router } = renderApp("/", { as: "token" })
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Sign out" })
-    )
-    await waitFor(() => expect(router.state.location.pathname).toBe("/sign-in"))
-    expect(getOperatorToken()).toBeNull()
-    expect(assignLocation).not.toHaveBeenCalled()
-    expect(db.requests).toEqual([])
   })
 })
 

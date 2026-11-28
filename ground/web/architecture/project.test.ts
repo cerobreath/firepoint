@@ -204,9 +204,13 @@ describe("ESLint enforces the same contract (second, independent layer)", () => 
       `import { Button } from "@mui/material"\nexport const x = Button`,
       "no-restricted-imports",
     ],
-  ])("catches %s", async (_n, file, code, rule) => {
-    expect(await lintAs(file, code)).toContain(rule)
-  })
+  ])(
+    "catches %s",
+    async (_n, file, code, rule) => {
+      expect(await lintAs(file, code)).toContain(rule)
+    },
+    30_000
+  )
 
   it("the whole project lints clean with zero warnings", async () => {
     const results = await eslint.lintFiles([

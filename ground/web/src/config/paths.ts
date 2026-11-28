@@ -21,6 +21,9 @@ export const paths = {
       return s ? `/?${s}` : "/"
     },
   },
+  list: { path: "/list", getHref: () => "/list" },
+  sensors: { path: "/sensors", getHref: () => "/sensors" },
+  audit: { path: "/audit", getHref: () => "/audit" },
   signIn: {
     path: "/sign-in",
     getHref: (returnTo?: string | null) => {
