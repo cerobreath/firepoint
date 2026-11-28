@@ -116,8 +116,8 @@ describe("DetailPane pending (detail-header, status-line, spec-grid, evidence-se
     expect(await screen.findByRole("button", { name: "Confirm" })).toBeEnabled()
     expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled()
     expect(
-      screen.getByText("Decisions are logged under your name.")
-    ).toBeInTheDocument()
+      screen.queryByText("Decisions are logged under your name.")
+    ).not.toBeInTheDocument()
   })
 
   it("switches the location between DD and DMS", async () => {

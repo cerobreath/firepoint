@@ -12,12 +12,6 @@ import { stateChange } from "./detail-motion"
 import { RejectForm } from "./reject-form"
 import { UndoRow } from "./undo-row"
 
-const ACCOUNTABILITY = "Decisions are logged under your name."
-
-function Footnote() {
-  return <p className="text-[13px] leading-4 text-text-2">{ACCOUNTABILITY}</p>
-}
-
 function DecisionButtons({ decision }: { decision: Decision }) {
   return (
     <div className="flex gap-2">
@@ -127,7 +121,6 @@ export function DecisionFooter({ decision, candidate }: DecisionFooterProps) {
               The decision was not saved. Try again.
             </p>
           )}
-          {mode !== "undo" && <Footnote />}
         </m.div>
       </AnimatePresence>
     </footer>
