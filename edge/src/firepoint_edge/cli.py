@@ -13,6 +13,8 @@ import cv2
 
 from .config import ConfigError, EdgeConfig, SiteConfig, load
 from .node import EdgeNode, annotate
+from .obstruction import ObstructionDetector
+from .store import Outbox
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -23,6 +25,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("config", type=Path)
     check = sub.add_parser("check-service-source")
     check.add_argument("config", type=Path)
+    commission = sub.add_parser("commission-corridors")
+    commission.add_argument("config", type=Path)
+    commission.add_argument("empty_image", type=Path)
     rp = sub.add_parser("replay")
     rp.add_argument("video", type=Path)
     rp.add_argument("--out", type=Path, default=None, help="annotated MP4")
@@ -36,6 +41,22 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     try:
+        if a.cmd == "commission-corridors":
+            cfg = load(a.config)
+            frame = cv2.imread(str(a.empty_image), cv2.IMREAD_GRAYSCALE)
+            if frame is None or not cfg.corridors:
+                raise ConfigError("commissioning requires an empty-corridor image and configured corridors")
+            detector = ObstructionDetector(cfg.corridors, cfg.obstruction, cfg.ignore_zones)
+            detector.process(frame, 0)
+            if detector.disabled:
+                raise ConfigError(f"invalid corridor calibration: {detector.disabled}")
+            outbox = Outbox(cfg.data_dir / "outbox.sqlite")
+            try:
+                for corridor in cfg.corridors:
+                    outbox.save_corridor_reference(corridor.id, corridor.polygon_px, frame)
+            finally:
+                outbox.close()
+            return 0
         if a.cmd == "check-service-source":
             cfg = load(a.config)
             if not cfg.source.startswith("rtsp://"):

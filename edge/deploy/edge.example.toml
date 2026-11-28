@@ -8,7 +8,6 @@ http_bind = "127.0.0.1"
 http_allowed_origin = ""
 alert_cooldown_s = 60
 ignore_zones = []
-corridor = []
 
 [site]
 lat = 49.742
@@ -29,6 +28,15 @@ confirm_window = 8
 max_misses = 15
 
 [obstruction]
-long_term_s = 0.6
-foreground_threshold = 8.0
-decay_rate = 1.0
+long_term_s = 90.0
+noise_k = 4.0
+noise_floor = 0.75
+decay_rate = 2.0
+process_hz = 2.0
+warmup_s = 5.0
+max_gap_s = 1.0
+max_gain_jump = 0.2
+removal_hold_s = 2.0
+max_latch_age_s = 300.0
+roi_padding_px = 64
+

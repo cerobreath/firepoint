@@ -37,8 +37,8 @@ def test_video_replay_prints_event_time_to_alarm_and_false_alarms_per_hour(tmp_p
     writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"FFV1"), 10, (W, H))
     assert writer.isOpened()
     try:
-        for i in range(55):
-            frame = scene(BOX if i >= 20 else None)
+        for i in range(600):
+            frame = scene(BOX if i >= 80 else None)
             writer.write(cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR))
     finally:
         writer.release()
@@ -59,9 +59,9 @@ position_uncertainty_m = 12
 alarm_s = 1.0
 """)
     truth = tmp_path / "truth.json"
-    truth.write_text(json.dumps([{"corridor_id": "gate-north", "start_s": 2, "end_s": 5.5, "bbox_xywh": BOX}]))
+    truth.write_text(json.dumps([{"corridor_id": "gate-north", "start_s": 8, "end_s": 60, "bbox_xywh": BOX}]))
     assert main([str(video), "--config", str(config), "--truth", str(truth)]) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["detected_events"] == 1 and report["missed_events"] == 0
     assert report["false_alarms_per_hour"] == 0
-    assert report["events"][0]["time_to_alarm_s"] == pytest.approx(1, abs=0.1)
+    assert report["events"][0]["time_to_alarm_s"] == pytest.approx(11, abs=2)

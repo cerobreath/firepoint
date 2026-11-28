@@ -51,24 +51,31 @@ def detector(**changes):
     return ObstructionDetector((corridor(**changes),))
 
 
+def process(det, frame, t, **kwargs):
+    events = det.process(frame, t, **kwargs)
+    for event in events:
+        det.acknowledge(event.event_id)
+    return events
+
+
 def warmup(det, fps=10):
-    for i in range(2 * fps):
-        assert det.process(scene(), i / fps) == []
-    return 2.0
+    for i in range(8 * fps):
+        assert process(det, scene(), i / fps) == []
+    return 8.0
 
 
 @pytest.mark.parametrize("fps", [5, 10])
 @pytest.mark.parametrize("contrast", [-55, 65])
-def test_placed_object_alarms_at_alarm_seconds_at_both_frame_rates(fps, contrast):
+def test_placed_object_alarms_after_static_assimilation_at_both_frame_rates(fps, contrast):
     det = detector()
     onset = warmup(det, fps)
     events = []
-    for i in range(33 * fps):
+    for i in range(50 * fps):
         t = onset + i / fps
-        events += [(t, e) for e in det.process(scene(BOX, contrast), t)]
+        events += [(t, e) for e in process(det, scene(BOX, contrast), t)]
     assert len(events) == 1
     t, event = events[0]
-    assert abs(t - onset - 30) <= 1 / fps + 1e-9
+    assert 30 <= t - onset <= 42
     assert event.persistence_s == pytest.approx(30, abs=1 / fps)
     assert event.bbox == BOX and event.area_px == BOX[2] * BOX[3]
     assert 0 <= event.confidence <= 1
@@ -80,10 +87,10 @@ def test_variable_frame_periods_use_elapsed_seconds():
     t = onset
     events = []
     for i in range(300):
-        events += [(t, e) for e in det.process(scene(BOX), t)]
+        events += [(t, e) for e in process(det, scene(BOX), t)]
         t += (0.1, 0.2, 0.15)[i % 3]
     assert len(events) == 1
-    assert abs(events[0][0] - onset - 30) <= 0.2 + 1e-9
+    assert 30 <= events[0][0] - onset <= 42
 
 
 def test_person_walking_through_never_alarms():
@@ -92,20 +99,20 @@ def test_person_walking_through_never_alarms():
     events = []
     for i in range(900):
         x = (i * 2) % (W - 10)
-        events += det.process(scene((x, 40, 10, 24)), onset + i / 10)
+        events += process(det, scene((x, 40, 10, 24)), onset + i / 10)
     assert events == [] and det.active == []
 
 
 def test_object_outside_corridor_never_alarms():
     det = detector()
     onset = warmup(det)
-    assert not any(det.process(scene((105, 30, 18, 30)), onset + i / 10) for i in range(650))
+    assert not any(process(det, scene((105, 30, 18, 30)), onset + i / 10) for i in range(650))
 
 
 def test_global_agc_gain_and_offset_jump_does_not_alarm():
     det = detector()
     onset = warmup(det)
-    assert not any(det.process(scene(gain=0.65, offset=40), onset + i / 10) for i in range(650))
+    assert not any(process(det, scene(gain=0.65, offset=40), onset + i / 10) for i in range(650))
 
 
 def test_agc_compensation_excludes_a_new_foreground_object():
@@ -113,46 +120,47 @@ def test_agc_compensation_excludes_a_new_foreground_object():
     onset = warmup(det)
     events = []
     for i in range(400):
-        events += det.process(scene(BOX, gain=0.7, offset=25), onset + i / 10)
+        events += process(det, scene(BOX, gain=0.7, offset=25), onset + i / 10)
     assert len(events) == 1 and events[0].bbox == BOX
 
 
-def test_cooling_to_background_stays_latched_and_does_not_reraise():
+def test_cooling_to_background_clears_and_allows_a_new_event():
     det = detector()
     onset = warmup(det)
     events = []
-    for i in range(1400):
+    for i in range(1650):
         contrast = 65 if i < 350 else max(0, 65 - (i - 350) * 0.1)
         if i >= 1100:
             contrast = 65
-        events += det.process(scene(BOX, contrast), onset + i / 10)
+        events += process(det, scene(BOX, contrast), onset + i / 10)
         if i == 1099:
-            assert len(det.active) == 1
-    assert len(events) == 1 and len(det.active) == 1
+            assert det.active == []
+    assert len(events) == 2 and len(det.active) == 1
 
 
 @pytest.mark.parametrize("contrast", [-12, 12, 65])
 def test_removal_then_new_object_rearms_after_clear_time(contrast):
     det = detector(clear_s=3)
     onset = warmup(det)
-    events = []
-    for i in range(720):
-        present = i < 320 or i >= 355
-        events += det.process(scene(BOX if present else None, contrast), onset + i / 10)
-        if i == 349:
-            assert len(det.active) == 1
-        if i == 350:
-            assert det.active == []
-    assert len(events) == 2
-    assert events[0].event_id != events[1].event_id
+    first = []
+    for i in range(500):
+        first += process(det, scene(BOX, contrast), onset + i / 10)
+    assert len(first) == 1
+    for i in range(50):
+        process(det, scene(), onset + 50 + i / 10)
+    assert det.active == []
+    second = []
+    for i in range(500):
+        second += process(det, scene(BOX, contrast), onset + 55 + i / 10)
+    assert len(second) == 1 and first[0].event_id != second[0].event_id
 
 
 def test_short_removal_does_not_rearm():
     det = detector(clear_s=3)
     onset = warmup(det)
     events = []
-    for i in range(800):
-        events += det.process(scene(None if 330 <= i < 350 else BOX), onset + i / 10)
+    for i in range(1100):
+        events += process(det, scene(None if 500 <= i < 520 else BOX), onset + i / 10)
     assert len(events) == 1 and len(det.active) == 1
 
 
@@ -162,8 +170,8 @@ def test_two_components_raise_separate_obstructions():
     frame = scene(BOX)
     frame[65:75, 80:90] += 60
     events = []
-    for i in range(350):
-        events += det.process(frame, onset + i / 10)
+    for i in range(600):
+        events += process(det, frame, onset + i / 10)
     assert len(events) == 2 and sorted(e.area_px for e in events) == [100, 288]
 
 
@@ -173,27 +181,24 @@ def test_polygon_clips_components_and_minimum_area():
     events = []
     frame = scene((20, 20, 6, 6))
     frame[60:70, 90:100] += 60
-    for i in range(350):
-        events += det.process(frame, onset + i / 10)
+    for i in range(600):
+        events += process(det, frame, onset + i / 10)
     assert events == []
 
 
-@pytest.mark.parametrize("pause_kind", ["agc", "camera"])
-def test_camera_settle_and_agc_shock_reset_pending_evidence(pause_kind):
+def test_agc_pause_preserves_pending_evidence():
     det = detector()
     onset = warmup(det)
-    for i in range(200):
-        assert det.process(scene(BOX), onset + i / 10) == []
-    det.process(scene(BOX), 22, paused=True, camera_moving=pause_kind == "camera")
-    if pause_kind == "camera":
-        det.process(scene(), 22.1)
-    else:
-        det.process(scene(BOX), 22.1)
+    for i in range(250):
+        assert process(det, scene(BOX), onset + i / 10) == []
+    before = [e.copy() for e in det._evidence]
+    process(det, scene(BOX), onset + 25, paused=True)
+    assert all(np.array_equal(a, b) for a, b in zip(before, det._evidence, strict=True))
     events = []
-    for i in range(1, 310):
-        t = 22.1 + i / 10
-        events += [(t, e) for e in det.process(scene(BOX), t)]
-    assert len(events) == 1 and events[0][0] >= 52
+    for i in range(1, 210):
+        t = onset + 25 + i / 10
+        events += [(t, e) for e in process(det, scene(BOX), t)]
+    assert len(events) == 1 and events[0][0] < onset + 50
 
 
 def test_no_corridors_leaves_node_behaviour_identical(tmp_path):
@@ -228,8 +233,8 @@ def test_obstruction_evidence_outbox_frame_and_sync(tmp_path, monkeypatch):
     node = EdgeNode(cfg)
     events = []
     try:
-        for i in range(350):
-            frame = np.tile(scene(BOX if i >= 20 else None), (6, 5))[:512, :640]
+        for i in range(600):
+            frame = np.tile(scene(BOX if i >= 80 else None), (6, 5))[:512, :640]
             events += node.step(frame, CAPTURED + timedelta(seconds=i / 10), i / 10, keep_preview=False)
         assert len(events) == 1
         event = events[0]
@@ -276,13 +281,13 @@ def test_node_reuses_motion_settle_and_agc_signals(tmp_path, monkeypatch):
     try:
         warmup(node.obstruction)
         for i in range(200):
-            node.obstruction.process(scene(BOX), 2 + i / 10)
+            node.obstruction.process(scene(BOX), 8 + i / 10)
         monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, True))
-        assert node.step(scene(BOX), CAPTURED, 22, keep_preview=False) == []
-        assert all(not a.any() for a in node.obstruction._evidence)
+        assert node.step(scene(BOX), CAPTURED, 28, keep_preview=False) == []
+        assert any(a.any() for a in node.obstruction._evidence)
         monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=5, camera_dxdy=(5, 0)))
-        node.step(scene(BOX), CAPTURED, 22.1, keep_preview=False)
-        assert node.obstruction._long is None and node.settle_until == pytest.approx(24.1)
+        node.step(scene(BOX), CAPTURED, 28.1, keep_preview=False)
+        assert node.obstruction._long is None and node.settle_until == pytest.approx(30.1)
     finally:
         node.outbox.close()
 
@@ -290,8 +295,8 @@ def test_node_reuses_motion_settle_and_agc_signals(tmp_path, monkeypatch):
 def test_preview_draws_polygons_and_latched_obstruction():
     det = detector()
     onset = warmup(det)
-    for i in range(330):
-        det.process(scene(BOX), onset + i / 10)
+    for i in range(500):
+        process(det, scene(BOX), onset + i / 10)
     plain = annotate(scene(BOX), [], 10, 1, "none")
     overlay = annotate(scene(BOX), [], 10, 1, "none", corridors=det.corridors, obstructions=det.active)
     assert not np.array_equal(plain[78:82, 20:100], overlay[78:82, 20:100])

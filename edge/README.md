@@ -88,7 +88,7 @@ frames and add ~1.4 ms on frames where a warm region covers more than 25% of the
 ## Access obstruction detector
 
 Optional fixed-camera monitoring flags stationary objects in delivery/emergency-access corridors, including at
-night. With no corridors it is off. Remove `corridor = []` from the example config and append:
+night. With no corridors it is off. Uncomment the `[[corridor]]` example in `deploy/edge.example.toml`, or append:
 
 ```toml
 [[corridor]]
@@ -108,30 +108,83 @@ Polygons use full-resolution pixels (640×512). Lat/lon and uncertainty locate t
 `position_source` inherits `[site].source` unless overridden. `min_area_px` defaults to `[detector].min_area` (40);
 set it from object size at the corridor's image scale. Multiple `[[corridor]]` tables are supported.
 
-Method: [Porikli, Ivanov & Haga (2008)](https://doi.org/10.1155/2008/197875) dual foregrounds, with short learning
-rate 30× long. Long foreground AND NOT short foreground accumulates per-pixel evidence; otherwise it decays.
-Updates use `alpha = 1-exp(-dt/tau)` and elapsed seconds ([Tian et al., 2011](https://doi.org/10.1109/TSMCC.2010.2065803)).
-The long model updates background selectively; the short model absorbs stationary foreground. A robust trimmed
-affine gain/offset fit against the long background excludes foreground and clipped pixels (Yalcin et al.,
-OTCBVS 2005). Components inside each polygon alarm at `alarm_s` evidence seconds and `min_area_px` area.
+Method: an EMA adaptation of [Porikli, Ivanov & Haga (2008), DOI 10.1155/2008/197875](https://doi.org/10.1155/2008/197875).
+Compare the frame against both backgrounds **before** updating either. Long foreground AND short background
+accumulates capped evidence in seconds; other pixels decay. Default short time constant is 3 s and long is
+90 s (30:1); therefore alarm time includes short-model assimilation plus `alarm_s`, rather than exactly
+30 s from placement. Updates use `alpha = 1-exp(-dt/tau)`. Timestamp-based updates and contextual removal
+checks follow [Tian et al. (2011), DOI 10.1109/TSMCC.2010.2065803](https://doi.org/10.1109/TSMCC.2010.2065803).
+These papers use richer models and classifiers; this implementation does not reproduce their accuracy claims.
+[PETS 2006](https://publications.idiap.ch/downloads/papers/2006/smith-PETS-2006.pdf) supplies a 30 s
+unattended-luggage alarm precedent, not a universal obstruction threshold.
 
-`[obstruction]` defaults: `long_term_s = 0.6` (short tau 0.02 s), `foreground_threshold = 8` compensated gray levels,
-`decay_rate = 1.0` seconds/second. The short model absorbs contrast within one frame at 5–10 fps; increasing tau
-adds assimilation latency. Default alarm: 30 s (PETS 2006). Existing camera-motion/settle and AGC-shock signals
-reset pending evidence; motion also rebuilds backgrounds. Initialize with an empty corridor and redraw after re-aiming.
+A 5 s temporal-median warm-up emits no alarms. For a known empty corridor, commission a grayscale image
+from the same camera, resolution and viewpoint before starting the node:
 
-Each component emits `access_obstruction` / `thermal-ground`, magnitude in seconds, and a boxed full-scene JPEG
-through SQLite/outbox sync. Confidence = evidence-filled component area / bounding-box area, an uncalibrated
-heuristic in [0,1]. Preview shows corridors and latched boxes; the operator decides whether access is obstructed.
+```bash
+firepoint-edge commission-corridors edge.toml empty-corridors.png
+```
 
-Raised regions remain latched while visible or cooling. Re-arming requires abrupt return to the saved background
-(95% matches after foreground contrast drops by more than half), then continuous background for `clear_s`. Gradual fading
-never clears a latch; removal after thermal equalization is unobservable. Latches are in memory, so restart needs
-an empty baseline; evidence remains durable.
+This HTTP-free command saves each corridor's polygon and empty-scene reference in the existing SQLite store;
+matching references load on restart. Use an empty, stable image, preferably a temporal median. Without a
+commissioned reference, startup removal is rejected when a component's spatial contrast falls substantially
+relative to its saved background and surrounding ring. This is a conservative heuristic: startup occupancy and
+new objects cannot always be distinguished from one thermal view. Warm-up alone cannot certify an empty route.
 
-Limits: a person standing still is flagged too. Cold objects may lack contrast or fade before alarm (QIRT
-2006.065; NPSA guidance); dawn/dusk thermal crossover reduces contrast; water on the window can obscure LWIR.
-Local/non-affine AGC and occlusion also defeat background assumptions. No temperatures or guaranteed clearance.
+Compensation fits **current intensity against paired pixels in the fixed reference**, then inverts that fit.
+The fit starts from the previous gain/offset, trims residual outliers, requires at least 50% of sampled pixels
+to remain inliers and rejects saturation, invalid gains and abrupt gain changes. The reference never receives
+the fitted image, avoiding gain attenuation feedback. A valid gain jump updates the estimate but skips that
+frame. Rejected fits and gaps preserve models and evidence without adding time. Thermal hotspot area is not
+an AGC-pause signal. Foreground thresholds are `noise_k × max(noise_floor, 1.4826 × MAD(fit residuals))`,
+not a fixed number of gray levels.
+
+`[obstruction]` parameters:
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `long_term_s` | 90 | Long EMA time constant; short is this / 30 |
+| `noise_k`, `noise_floor` | 4, 0.75 | Robust noise multiplier and compensated-level noise floor |
+| `decay_rate` | 2 | Evidence seconds removed per elapsed second outside a static foreground |
+| `process_hz` | 2 | Obstruction sampling frequency, independent of camera frame rate |
+| `warmup_s` | 5 | Temporal-median warm-up duration without a commissioned reference |
+| `max_gap_s` | 1 | Longer input or processing gaps add no time |
+| `max_gain_jump` | 0.2 | Relative gain change that skips one fitted frame |
+| `removal_hold_s` | 2 | Minimum sustained contrast-drop window, also subject to corridor `clear_s` |
+| `max_latch_age_s` | 300 | Re-check interval: clear low-contrast latches; retain visible ones |
+| `roi_padding_px` | 64 | Context around the bounding box of all enabled corridors |
+
+Processing uses the common bounding-box ROI, float32 evidence and OpenCV masked updates. Connected components
+run only after evidence reaches an alarm threshold. Components retain their full shape, including pixels outside
+the polygon; their bottom-centre pixel must lie in the corridor. This is a ground-contact approximation, not a
+3D projection. Components cut off by an internal ROI boundary are rejected; enlarge `roi_padding_px` for tall
+objects. Ignore zones are excluded from corridor masks and foreground candidates. Empty masks and polygons with
+vertices outside the frame log errors and disable that corridor. A resolution change disables every corridor until
+restart with recalibrated polygons. Every detected camera displacement is treated as a new view: drop latches,
+invalidate commissioned references, re-warm, and log that corridor calibration needs checking.
+
+Long-background updates resume for foreground with no evidence growth after at least `max(long_term_s,
+2 × largest alarm_s)` seconds, so traffic and undersized regions do not freeze the model forever.
+Raised regions retain saved backgrounds and a dilated mask, expanded when their static component grows.
+A contrast drop below half the recorded peak starts removal confirmation; it persists while contrast remains below
+75% of that peak. After `max(removal_hold_s, clear_s)` seconds, clear the entire region's evidence and rebase both
+models to the current image. Gradual departures and fading footprints can therefore clear. At each maximum-age
+re-check, a low-contrast region also clears. `EdgeNode.clear_obstructions(corridor_id=None)` exposes the same
+rebase operation for later operator controls; it has no HTTP endpoint.
+
+Each component emits the existing `access_obstruction` / `thermal-ground` Point contract at the corridor's
+lat/lon, with magnitude/persistence rounded to milliseconds, unit `s`, and `first_seen` in UTC. The same
+corridor/site, image geometry, method and latch attributes accompany a boxed full-scene JPEG. A latch is
+acknowledged only after SQLite confirms the evidence exists; failed writes retain the event and its original
+payload for retry. Confidence is a fixed conservative **0.5**, an uncalibrated review priority, not object-class
+probability. Ground fusion retains obstruction evidence with the candidate but excludes it from fire/strike
+confidence and size scoring. Status and Prometheus expose latched counts per corridor.
+
+Limits: stationary people also qualify. Dense moving traffic is rejected while the short model still sees
+motion, but a long queue stopping beyond the static interval can alarm. Thermal crossover, cold debris,
+non-affine/local AGC, occlusion and wet optics can hide objects. A fading object and actual removal may be
+indistinguishable: clearing is permission to re-check, not proof of passability. There are no temperatures or
+guaranteed clearances. Validate event misses, false alarms per hour and time to alarm on the actual installation.
 
 Evaluate recorded video with ground-truth event intervals in seconds from the first frame:
 

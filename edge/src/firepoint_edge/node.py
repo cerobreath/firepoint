@@ -4,11 +4,12 @@ import json
 import logging
 import math
 import signal
+import sqlite3
 import threading
 import time
 from collections import deque
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import NamedTuple
@@ -202,7 +203,7 @@ def make_obstruction_evidence(event: Obstruction, cfg: EdgeConfig, frame_shape: 
         centroid=(corridor.lon, corridor.lat),
         position_uncertainty_m=corridor.position_uncertainty_m,
         confidence=event.confidence,
-        magnitude=event.persistence_s,
+        magnitude=round(event.persistence_s, 3),
         magnitude_unit="s",
         scene_ids=(f"{cfg.device_id}/corridor/{corridor.id}/{event.event_id}",),
         attrs={
@@ -215,7 +216,8 @@ def make_obstruction_evidence(event: Obstruction, cfg: EdgeConfig, frame_shape: 
             "bbox_xywh": list(event.bbox),
             "frame_wh": [frame_shape[1], frame_shape[0]],
             "area_px": event.area_px,
-            "persistence_s": event.persistence_s,
+            "persistence_s": round(event.persistence_s, 3),
+            "first_seen": (t_utc - timedelta(seconds=event.detected_t - event.first_seen_t)).astimezone(UTC).isoformat(),
             "method": "dual-foreground (Porikli 2008)",
             "latched": True,
             "note": "non-radiometric camera; cold objects (debris, parked vehicles) may fade",
@@ -304,10 +306,13 @@ class EdgeNode:
         self.cfg = cfg
         self.stop = threading.Event()
         self.det = ThermalDetector(cfg.detector)
-        self.obstruction = ObstructionDetector(cfg.corridors, cfg.obstruction) if cfg.corridors else None
         self.trk = Tracker(cfg.tracker)
         (cfg.data_dir / "crops").mkdir(parents=True, exist_ok=True)
         self.outbox = Outbox(cfg.data_dir / "outbox.sqlite")
+        self.obstruction = (
+            ObstructionDetector(cfg.corridors, cfg.obstruction, cfg.ignore_zones, self.outbox.corridor_references()) if cfg.corridors else None
+        )
+        self._obstruction_pending: dict[int, tuple[Evidence, str | None]] = {}
         self.syncer = Syncer(self.outbox, cfg.server, cfg.device_id, cfg.token)
         self.pusher = FramePusher(self.preview_frame, self.syncer.link)
         self.heartbeat = HeartbeatSender(self.status, cfg.server, cfg.device_id, cfg.token, on_reply=self._on_heartbeat_reply)
@@ -420,7 +425,8 @@ class EdgeNode:
             self.det.reset()
             self._reset_view()
             if self.obstruction is not None:
-                self.obstruction = ObstructionDetector(self.cfg.corridors, self.cfg.obstruction)
+                self.obstruction.disable("frame size changed; recalibrate polygons")
+                self.outbox.invalidate_corridor_references()
             self.camera_travel = None
             self.settle_until = 0.0
         self._frame_shape = gray.shape
@@ -448,7 +454,7 @@ class EdgeNode:
                     if tr.track_id == r.track_id and _near(tr.bbox, r.bbox):
                         r.last_seen = t_mono
         self.regions = [r for r in self.regions if t_mono - r.last_seen <= self.cfg.alert_cooldown_s]
-        out = [] if paused else self._obstruction_alerts(gray, t_utc, t_mono, res.agc_shock)
+        out = [] if paused else self._obstruction_alerts(gray, t_utc, t_mono, False)
         for tr in self.trk.tracks.values():
             if tr.confirmed and tr.last_t == t_mono and tr.displacement() > self.cfg.static_px:
                 self.occupancy.append(Occupancy(tr.bbox, t_mono, tr.hist[-1].peak_z))
@@ -457,6 +463,7 @@ class EdgeNode:
             self.det.reset_background()
             if self.obstruction is not None:
                 self.obstruction.pause(camera_moving=True)
+                self.outbox.invalidate_corridor_references()
             for state in self.static_alerts.values():
                 state.growth_since = None
             self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
@@ -510,20 +517,39 @@ class EdgeNode:
             return []
         out = []
         for event in self.obstruction.process(gray, t_mono, paused=paused):
-            label = f"access obstruction: {event.corridor.name} ({event.persistence_s:.1f}s)"
-            crop = self._save_evidence_frame(gray, event.bbox, label, f"obstruction-{event.event_id}")
-            evidence = make_obstruction_evidence(event, self.cfg, gray.shape, t_utc, crop)
-            if self.outbox.put(evidence.to_dict(), crop):
+            if event.event_id in self._obstruction_pending:
+                continue
+            try:
+                label = f"access obstruction: {event.corridor.name} ({event.persistence_s:.1f}s)"
+                crop = self._save_evidence_frame(gray, event.bbox, label, f"obstruction-{event.event_id}")
+                evidence = make_obstruction_evidence(event, self.cfg, gray.shape, t_utc, crop)
+                self._obstruction_pending[event.event_id] = (evidence, crop)
+            except OSError:
+                log.exception("obstruction image write failed; event %d retained for retry", event.event_id)
+        for event_id, (evidence, crop) in list(self._obstruction_pending.items()):
+            try:
+                inserted = self.outbox.put(evidence.to_dict(), crop)
+                stored = inserted or self.outbox.contains(evidence.evidence_id)
+            except (sqlite3.Error, OSError):
+                log.exception("obstruction outbox write failed; event %d retained for retry", event_id)
+                continue
+            if stored:
+                self.obstruction.acknowledge(event_id)
+                self._obstruction_pending.pop(event_id)
+            if inserted:
                 self.confirmed += 1
                 out.append(evidence)
                 log.info(
                     "ACCESS OBSTRUCTION corridor=%s area=%d persistence=%.1fs id=%s",
-                    event.corridor.id,
-                    event.area_px,
-                    event.persistence_s,
+                    evidence.attrs["corridor_id"],
+                    evidence.attrs["area_px"],
+                    evidence.magnitude,
                     evidence.evidence_id,
                 )
         return out
+
+    def clear_obstructions(self, corridor_id: str | None = None) -> int:
+        return self.obstruction.clear(corridor_id) if self.obstruction is not None else 0
 
     def _finish(self, gray: np.ndarray, t0: float, keep_preview: bool, banner: str | None) -> None:
         self.lat.append((time.perf_counter() - t0) * 1000)
@@ -763,6 +789,8 @@ class EdgeNode:
             "pending_verification": len(self.pending),
             "weak_watch": len(self.weak_watch),
             "camera_moves": self.camera_moves,
+            "obstruction_latched": self.obstruction.latched_counts if self.obstruction is not None else {},
+            "obstruction_disabled": dict(self.obstruction.disabled) if self.obstruction is not None else {},
             "active_tracks": len(self.trk.tracks),
             "source_reconnects": self.source.reconnects,
             "last_frame_age_s": round(time.monotonic() - self.last_frame_t, 2) if self.last_frame_t else None,
@@ -856,6 +884,7 @@ class EdgeNode:
             f"firepoint_edge_live_push_errors_total {s['live']['errors']}",
         ]
         lines += [f'firepoint_edge_placements_total{{source="{k}"}} {v}' for k, v in s["placements"].items()]
+        lines += [f'firepoint_edge_obstruction_latched{{corridor_id={json.dumps(k)}}} {v}' for k, v in s["obstruction_latched"].items()]
         if s["pose"] is not None:
             age = s["pose"]["latest_age_s"]
             lines.append(f"firepoint_edge_pose_age_seconds {age if age is not None else 'NaN'}")

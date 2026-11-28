@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+
+import numpy as np
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS evidence (
@@ -30,6 +33,10 @@ class Outbox:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS corridor_reference "
+            "(corridor_id TEXT PRIMARY KEY, polygon TEXT NOT NULL, image BLOB NOT NULL, valid INTEGER NOT NULL DEFAULT 1)"
+        )
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(evidence)")}
         if "dead_letter_at" not in columns:
             self._db.execute("ALTER TABLE evidence ADD COLUMN dead_letter_at TEXT")
@@ -42,6 +49,28 @@ class Outbox:
                 (payload["evidence_id"], datetime.now(UTC).isoformat(), json.dumps(payload), crop_path),
             )
             return cur.rowcount == 1
+
+    def contains(self, evidence_id: str) -> bool:
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM evidence WHERE evidence_id=?", (evidence_id,)).fetchone() is not None
+
+    def save_corridor_reference(self, corridor_id: str, polygon: tuple, frame: np.ndarray) -> None:
+        image = io.BytesIO()
+        np.save(image, frame, allow_pickle=False)
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO corridor_reference (corridor_id, polygon, image) VALUES (?,?,?)",
+                (corridor_id, json.dumps(polygon), image.getvalue()),
+            )
+
+    def invalidate_corridor_references(self) -> None:
+        with self._lock:
+            self._db.execute("UPDATE corridor_reference SET valid=0")
+
+    def corridor_references(self) -> dict:
+        with self._lock:
+            rows = self._db.execute("SELECT corridor_id, polygon, image FROM corridor_reference WHERE valid=1").fetchall()
+        return {key: (tuple(map(tuple, json.loads(polygon))), np.load(io.BytesIO(image), allow_pickle=False)) for key, polygon, image in rows}
 
     def pending(self, limit: int = 50) -> list[tuple[str, dict, str | None]]:
         with self._lock:

@@ -49,16 +49,29 @@ class CorridorConfig:
         if not self.id or not self.name or not self.site_name:
             raise ConfigError("[corridor] id, name and site_name must be nonempty")
         points = self.polygon_px
-        if len(points) < 3 or any(len(p) != 2 or any(type(v) is not int or v < 0 for v in p) for p in points):
+        if not isinstance(points, (tuple, list)) or len(points) < 3 or any(
+            not isinstance(p, (tuple, list)) or len(p) != 2 or any(type(v) is not int or v < 0 for v in p) for p in points
+        ):
             raise ConfigError("[corridor] polygon_px needs at least three nonnegative integer [x,y] points")
         area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, (*points[1:], points[0]), strict=True))
         if area == 0:
             raise ConfigError("[corridor] polygon_px must have nonzero area")
+        edges = list(zip(points, (*points[1:], points[0]), strict=True))
+        for i, (a, b) in enumerate(edges):
+            if a == b:
+                raise ConfigError("[corridor] polygon_px has a repeated vertex")
+            for j in range(i + 1, len(edges)):
+                if j == i + 1 or (i == 0 and j == len(edges) - 1):
+                    continue
+                if _segments_intersect(a, b, *edges[j]):
+                    raise ConfigError("[corridor] polygon_px must not self-intersect")
+        if any(type(v) not in (int, float) or not math.isfinite(v) for v in (self.lat, self.lon)):
+            raise ConfigError("[corridor] lat/lon must be numeric WGS84 coordinates")
         if not -90 <= self.lat <= 90 or not -180 <= self.lon <= 180:
             raise ConfigError("[corridor] lat/lon must be valid WGS84 coordinates")
         for key in ("position_uncertainty_m", "alarm_s", "clear_s"):
             value = getattr(self, key)
-            if not math.isfinite(value) or value < 0 or (key != "position_uncertainty_m" and value == 0):
+            if type(value) not in (int, float) or not math.isfinite(value) or value < 0 or (key != "position_uncertainty_m" and value == 0):
                 raise ConfigError(f"[corridor] {key} must be finite and {'nonnegative' if key == 'position_uncertainty_m' else 'positive'}")
         if self.min_area_px is not None and (type(self.min_area_px) is not int or self.min_area_px < 1):
             raise ConfigError("[corridor] min_area_px must be a positive integer")
@@ -66,16 +79,44 @@ class CorridorConfig:
             raise ConfigError("[corridor] position_source must be nonempty")
 
 
+def _segments_intersect(a, b, c, d):
+    def cross(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+
+    def on_segment(p, q, r):
+        return min(p[0], q[0]) <= r[0] <= max(p[0], q[0]) and min(p[1], q[1]) <= r[1] <= max(p[1], q[1])
+
+    ab_c, ab_d, cd_a, cd_b = cross(a, b, c), cross(a, b, d), cross(c, d, a), cross(c, d, b)
+    return (ab_c * ab_d < 0 and cd_a * cd_b < 0) or any(
+        value == 0 and on_segment(p, q, r)
+        for value, p, q, r in ((ab_c, a, b, c), (ab_d, a, b, d), (cd_a, c, d, a), (cd_b, c, d, b))
+    )
+
+
 @dataclass(frozen=True)
 class ObstructionParams:
-    long_term_s: float = 0.6
-    foreground_threshold: float = 8.0
-    decay_rate: float = 1.0
+    long_term_s: float = 90.0
+    noise_k: float = 4.0
+    noise_floor: float = 0.75
+    decay_rate: float = 2.0
+    process_hz: float = 2.0
+    warmup_s: float = 5.0
+    max_gap_s: float = 1.0
+    max_gain_jump: float = 0.2
+    removal_hold_s: float = 2.0
+    max_latch_age_s: float = 300.0
+    roi_padding_px: int = 64
 
     def __post_init__(self):
-        for key in ("long_term_s", "foreground_threshold", "decay_rate"):
-            if not math.isfinite(getattr(self, key)) or getattr(self, key) <= 0:
+        for key in ("long_term_s", "noise_k", "noise_floor", "decay_rate", "process_hz", "warmup_s", "max_gap_s",
+                    "max_gain_jump", "removal_hold_s", "max_latch_age_s"):
+            value = getattr(self, key)
+            if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
                 raise ConfigError(f"[obstruction] {key} must be finite and positive")
+        if type(self.roi_padding_px) is not int or self.roi_padding_px < 1:
+            raise ConfigError("[obstruction] roi_padding_px must be a positive integer")
+        if self.max_gap_s < 1 / self.process_hz:
+            raise ConfigError("[obstruction] max_gap_s must cover one processing period")
 
     @property
     def short_term_s(self) -> float:
@@ -200,7 +241,10 @@ def _mk(cls, raw: dict | None, where: str):
     extra = set(raw) - {f.name for f in fields(cls)}
     if extra:
         raise ConfigError(f"[{where}] unknown keys: {sorted(extra)}")
-    return cls(**raw)
+    try:
+        return cls(**raw)
+    except (TypeError, ValueError) as error:
+        raise ConfigError(f"[{where}] {error}") from error
 
 
 def load(path: Path) -> EdgeConfig:

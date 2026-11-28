@@ -9,7 +9,7 @@ from shapely import STRtree
 from shapely.geometry import Point, mapping, shape
 from shapely.ops import unary_union
 
-from .contract import Evidence, InspectionCandidate, stable_id
+from .contract import Evidence, EvidenceKind, InspectionCandidate, stable_id
 from .geo import reproject
 from .sites import Site
 
@@ -89,6 +89,8 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
         ev = sorted((evidence[i] for i in members), key=lambda e: (e.observed_at, e.evidence_id))
         per_sensor: dict[str, float] = {}
         for e in ev:
+            if e.kind == EvidenceKind.ACCESS_OBSTRUCTION:
+                continue
             per_sensor[str(e.sensor)] = max(per_sensor.get(str(e.sensor), 0.0), e.confidence)
         conf = 1.0 - math.prod(1.0 - c for c in per_sensor.values())
 
@@ -113,7 +115,7 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
         if site_info:
             rationale.append(f"near {site_info['kind']} '{site_info['name']}' at {site_info['distance_m']:.0f} m")
 
-        area = sum(e.area_m2 or 0.0 for e in ev)
+        area = sum(e.area_m2 or 0.0 for e in ev if e.kind != EvidenceKind.ACCESS_OBSTRUCTION)
         size = 1.0 + math.log1p(area / 1000.0) / 5.0
         raw = conf * (1.0 + params.site_gain * boost) * size
         lon, lat = inv(c.x, c.y)
@@ -126,7 +128,7 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
                 score=raw,
                 confidence=round(conf, 3),
                 rank=0,
-                sensors=sorted(per_sensor),
+                sensors=sorted({str(e.sensor) for e in ev}),
                 first_observed=ev[0].observed_at,
                 last_observed=ev[-1].observed_at,
                 evidence=ev,
