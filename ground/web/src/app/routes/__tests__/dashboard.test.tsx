@@ -267,10 +267,14 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     )
     await userEvent.click(screen.getByRole("radio", { name: "Streets" }))
     expect(mapCalls).toContainEqual({
-      method: "addLayer",
-      args: ["base", "dim"],
+      method: "setLayoutProperty",
+      args: ["streets:roads_major", "visibility", "visible"],
     })
-    expect(screen.getByText("© OpenStreetMap contributors")).toBeInTheDocument()
+    expect(mapCalls).toContainEqual({
+      method: "setLayoutProperty",
+      args: ["satellite:imagery-region", "visibility", "none"],
+    })
+    expect(screen.getByText("Protomaps © OpenStreetMap")).toBeInTheDocument()
     await userEvent.click(screen.getByRole("switch", { name: "Probability" }))
     expect(mapCalls).toContainEqual({
       method: "setLayoutProperty",

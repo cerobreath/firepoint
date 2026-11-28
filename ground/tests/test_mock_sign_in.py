@@ -50,6 +50,16 @@ def test_mock_is_refused_outside_plain_http_localhost():
         Settings(_env_file=None, entra_mock=True, public_origin="https://ops.example.org")
 
 
+def test_mock_is_allowed_on_a_private_lan_ip():
+    assert mock_settings(public_origin="http://10.20.30.253:5173").sign_in_enabled
+
+
+@pytest.mark.parametrize("origin", ["http://fire.example:5173", "http://8.8.8.8:5173", "http://10.20.30.253.nip.io:5173"])
+def test_mock_is_refused_on_public_or_named_hosts(origin):
+    with pytest.raises(ValueError, match="FP_DEV_INSECURE_COOKIES"):
+        mock_settings(public_origin=origin)
+
+
 def test_mock_is_refused_next_to_a_real_tenant():
     with pytest.raises(ValueError, match="FP_ENTRA_MOCK"):
         mock_settings(

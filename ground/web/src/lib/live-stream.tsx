@@ -51,6 +51,7 @@ export function createStreamBus(): StreamBus {
     "evidence.ingested": new Set(),
     "candidate.updated": new Set(),
     "candidate.reviewed": new Set(),
+    "candidate.passability": new Set(),
     "surface.updated": new Set(),
     "mc.updated": new Set(),
   }

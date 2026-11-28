@@ -57,11 +57,42 @@ The seed data is synthetic, for layout and interaction work only; real runs come
 # EO screening run (operator token from FP_OPERATOR_TOKENS)
 .venv/bin/firepoint-ground import-screen ../../data/firepoint/screen/example-site --api http://localhost:8080 --token <op>
 
+# designated delivery and emergency-response sites (DEMO points near the Kyiv bench rig)
+.venv/bin/firepoint-ground import-sites ../configs/designated-sites-demo.geojson --api http://localhost:8080 --token <op>
+
 # edge node: issue a per-device token (shown once)
 docker compose run --rm -T worker device add fp-edge-01 --label "Pi 5 bench rig"
 # on the Pi: /etc/firepoint-edge/edge.toml  server = "http://<laptop-lan-ip>:8080"
 #            /etc/firepoint-edge/secrets.env FIREPOINT_EDGE_TOKEN=<token>
 ```
+
+## Offline basemap
+
+The map loads nothing from the internet: every tile, glyph and sprite comes from local files that Caddy serves
+read-only at `/basemap/` (`file_server`, HTTP range requests). The console keeps working with the uplink down, as the
+challenge requires for intermittent connectivity.
+
+| File under the basemap directory | What | Source and licence |
+|---|---|---|
+| `kyiv-oblast.pmtiles` | vector basemap, bbox 29.5,49.5,31.5,51.0, z0-15 (overzoom above), ~116 MB | Protomaps daily build 20261127, `pmtiles extract`; OpenStreetMap data, ODbL. Credit: "Protomaps © OpenStreetMap" |
+| `s2-mosaic-2026q3.pmtiles` | JPEG imagery, z5-11 for the oblast, z12-14 for 31.21,50.07,31.91,50.39 (overzoom above) | Copernicus Sentinel-2 L3 quarterly mosaic 2026 Q3 from CDSE, built by `deploy/basemap/build_s2_mosaic.py`. Credit: "Contains modified Copernicus Sentinel data 2026 (Sentinel-2 L3 quarterly mosaic, CDSE)" |
+| `assets/fonts/`, `assets/sprites/v4/` | glyphs and sprites for `@protomaps/basemaps` 5.x | `deploy/basemap/fetch_assets.sh`, pinned `protomaps/basemaps-assets` commit; fonts SIL OFL (`fonts/OFL.txt`), sprites MIT (`sprites/LICENSE.tangrams-icons.md`) |
+
+The directory is `../../data/firepoint/basemap` relative to `firepoint/ground` (outside Git, `data/` holds the
+rasters). Point Caddy elsewhere with `FP_BASEMAP_DIR=/abs/path` in the shell or in `.env` before `docker compose up`.
+
+```bash
+deploy/basemap/fetch_assets.sh             # fonts + sprites into $FP_BASEMAP_DIR/assets (needs internet once)
+curl -sI -H 'Range: bytes=0-126' http://localhost:8080/basemap/kyiv-oblast.pmtiles   # expect 206
+```
+
+The two basemap options share these files. **Satellite** draws the Protomaps ground layers (dark flavour), the
+Sentinel-2 mosaic over them and Protomaps labels on top; **Streets** is the full Protomaps light style. A missing
+archive does not blank the map: the other layers still render and the browser console gets one warning per archive.
+Vite in `make dev` proxies `/basemap` to Caddy like `/api`.
+
+The EOX Sentinel-2 cloudless 2023 layer is gone (CC BY-NC-SA, and EOX counts government users as commercial), and so
+is `tile.openstreetmap.org` (the OSMF tile policy forbids bulk use).
 
 ## API
 
@@ -79,14 +110,32 @@ Auth: **device** = per-device bearer token (`firepoint-ground device add`); **re
 | `POST /api/v1/screens:import` | writer | `firepoint-eo screen` run |
 | `GET /api/v1/candidates`, `/api/v1/candidates/{key}` | reader | inspection queue, one candidate with evidence and its review history |
 | `POST /api/v1/candidates/{key}/review` | writer | status change with `expected_revision` (409 on a stale revision) |
+| `POST /api/v1/candidates/{key}/passability` | writer | `{passability: "passable" \| "passable_with_difficulties" \| "not_passable" \| null, note, expected_revision}` → `{candidate_key, passability, revision, passability_changed_at}`; 409 on a stale revision, 422 when the candidate has no `access_obstruction` evidence; `null` clears the assessment (undo) |
+| `GET /api/v1/sites` | reader | designated and OSM sites as a GeoJSON FeatureCollection (`site_id`, `name`, `kind`, `weight`, `source`) |
 | `GET /api/v1/surface` | reader | H3 probability surface |
 | `GET /api/v1/devices` | reader | devices with `last_heartbeat_at`, `heartbeat_age_s` and `state` (`online` / `degraded` / `offline` / `revoked`); operators also get the last heartbeat `status` (it holds the site position), anonymous readers do not |
 | `GET /api/v1/feeds` | reader | freshness of Sentinel-1/2/3: `last_observed_at`, `observations_in_window`, `last_import_at`, `expected_revisit_h`, `timeliness_h`, `state` |
 | `GET /api/v1/stats` | reader | evidence, active candidates, `pending` / `confirmed` / `rejected`, rejects, outbox depth |
-| `GET /api/v1/reviews` | reader | global audit feed, newest first: `?before=<seq>&limit=1..500&actor=&candidate=&to_status=` → `{items, next_before}` |
+| `GET /api/v1/reviews` | reader | global audit feed, newest first: `?before=<seq>&limit=1..500&actor=&candidate=&to_status=&event_type=review\|passability` → `{items, next_before}` |
 | `GET /api/v1/reviews/head` | reader | `{seq, hash}` of the newest audit entry, for anchoring outside the database |
 | `GET /api/v1/reviews/verify` | writer | replays the chain from genesis over a cursor → `{ok, checked, first_bad_seq, anchored}`; `?anchor_seq=&anchor_hash=` checks it against a head recorded elsewhere |
-| `GET /api/v1/stream` | reader | SSE: candidate, review, surface and Monte Carlo updates |
+| `GET /api/v1/stream` | reader | SSE: candidate, review, passability, surface and Monte Carlo updates |
+
+### Access obstructions and passability
+
+The ground node reports `access_obstruction` evidence (sensor `thermal-ground`, Point at the corridor, magnitude =
+seconds static at alarm, unit `s`, `attrs.corridor_id/corridor_name/site_name/position_source/relative_only/...`).
+Ground accepts the kind through `firepoint_ground.evidence.parse_evidence` even before `firepoint_eo.contract` lists
+it, and only from the `thermal-ground` sensor. It fuses like any other ground evidence; the candidate view adds
+`nearest_site` to each obstruction (closest row of `sites`, geodesic metres).
+
+The operator grades the route as in Logistics Cluster access maps: `passable`, `passable_with_difficulties`,
+`not_passable`. The grade is stored on the candidate (`passability`, migration `008_passability.sql`) and every change
+is appended to the same hash chain as status reviews with `event_type: "passability"`, `from_status`/`to_status`
+holding the previous and new grade (`unassessed` when none). It bumps the candidate `revision`, so a status review
+and a passability change made from stale views refuse each other with 409. `GET /api/v1/candidates/{key}` returns
+status reviews in `reviews` and grades in `passability_history`. Satellite evidence near a corridor is context only:
+no Sentinel product shows that a single road is blocked.
 
 ### Audit chain
 
@@ -96,7 +145,7 @@ transaction-scoped advisory lock, reads the head and writes the row with:
 ```
 seq_i       = seq_{i-1} + 1                                   (1 for the first row)
 hash_i      = SHA-256(prev_hash_i || JCS(record_i))           prev_hash_1 = 32 zero bytes
-record_i    = {seq, event_type: "review", candidate_key, from_status, to_status, actor, note, at}
+record_i    = {seq, event_type, candidate_key, from_status, to_status, actor, note, at}   event_type ∈ {review, passability}
 at          = UTC, ISO-8601 with milliseconds, e.g. 2026-11-28T09:30:15.123Z
 ```
 

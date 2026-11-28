@@ -14,7 +14,8 @@ CREATE TABLE IF NOT EXISTS evidence (
   crop_path    TEXT,
   synced_at    TEXT,
   attempts     INTEGER NOT NULL DEFAULT 0,
-  last_error   TEXT
+  last_error   TEXT,
+  dead_letter_at TEXT
 );
 CREATE INDEX IF NOT EXISTS evidence_unsynced ON evidence(synced_at) WHERE synced_at IS NULL;
 """
@@ -29,6 +30,10 @@ class Outbox:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
+        columns = {row[1] for row in self._db.execute("PRAGMA table_info(evidence)")}
+        if "dead_letter_at" not in columns:
+            self._db.execute("ALTER TABLE evidence ADD COLUMN dead_letter_at TEXT")
+        self._db.execute("CREATE INDEX IF NOT EXISTS evidence_pending ON evidence(created_at) WHERE synced_at IS NULL AND dead_letter_at IS NULL")
 
     def put(self, payload: dict, crop_path: str | None = None) -> bool:
         with self._lock:
@@ -41,7 +46,7 @@ class Outbox:
     def pending(self, limit: int = 50) -> list[tuple[str, dict, str | None]]:
         with self._lock:
             rows = self._db.execute(
-                "SELECT evidence_id, payload, crop_path FROM evidence WHERE synced_at IS NULL ORDER BY created_at LIMIT ?", (limit,)
+                "SELECT evidence_id, payload, crop_path FROM evidence WHERE synced_at IS NULL AND dead_letter_at IS NULL ORDER BY created_at LIMIT ?", (limit,)
             ).fetchall()
         return [(r[0], json.loads(r[1]), r[2]) for r in rows]
 
@@ -50,7 +55,7 @@ class Outbox:
             return
         now = datetime.now(UTC).isoformat()
         with self._lock:
-            self._db.executemany("UPDATE evidence SET synced_at=?, last_error=NULL WHERE evidence_id=?", [(now, i) for i in ids])
+            self._db.executemany("UPDATE evidence SET synced_at=?, last_error=NULL WHERE evidence_id=? AND dead_letter_at IS NULL", [(now, i) for i in ids])
 
     def mark_failed(self, ids: list[str], error: str) -> None:
         with self._lock:
@@ -58,13 +63,25 @@ class Outbox:
 
     def recent(self, limit: int = 50) -> list[dict]:
         with self._lock:
-            rows = self._db.execute("SELECT payload, synced_at, attempts FROM evidence ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
-        return [{**json.loads(p), "_synced_at": s, "_attempts": a} for p, s, a in rows]
+            rows = self._db.execute(
+                "SELECT payload, synced_at, attempts, dead_letter_at, last_error FROM evidence ORDER BY created_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+        return [{**json.loads(p), "_synced_at": s, "_attempts": a, "_dead_letter_at": d, "_last_error": e} for p, s, a, d, e in rows]
+
+    def mark_dead_letter(self, ids: list[str], reason: str) -> None:
+        now = datetime.now(UTC).isoformat()
+        with self._lock:
+            self._db.executemany(
+                "UPDATE evidence SET dead_letter_at=?, last_error=?, attempts=attempts+1 WHERE evidence_id=? AND synced_at IS NULL",
+                [(now, reason[:500], eid) for eid in ids],
+            )
 
     def counts(self) -> dict:
         with self._lock:
-            total, pending = self._db.execute("SELECT COUNT(*), SUM(synced_at IS NULL) FROM evidence").fetchone()
-        return {"total": total or 0, "pending": pending or 0}
+            total, pending, dead = self._db.execute(
+                "SELECT COUNT(*), SUM(synced_at IS NULL AND dead_letter_at IS NULL), SUM(dead_letter_at IS NOT NULL) FROM evidence"
+            ).fetchone()
+        return {"total": total or 0, "pending": pending or 0, "dead_letter": dead or 0}
 
     def close(self) -> None:
         with self._lock:

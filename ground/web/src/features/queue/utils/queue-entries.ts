@@ -1,7 +1,8 @@
 import type { QueueFilter } from "@/config/paths"
-import type { Candidate, Sensor } from "@/types/api"
+import type { AccessState, Candidate, Sensor } from "@/types/api"
 import { compactMgrs, formatDecimalDegrees } from "@/utils/coordinates"
 import { formatAge } from "@/utils/format-time"
+import { accessStateOf, mostSevereAccess } from "@/utils/passability"
 
 export const QUEUE_SORTS = ["score", "newest"] as const
 export type QueueSort = (typeof QUEUE_SORTS)[number]
@@ -41,6 +42,7 @@ export type EntrySummary = {
   lastObserved: string
   uncertaintyM: number
   count: number
+  access: AccessState | null
 }
 
 const KILOMETRE_M = 1000
@@ -104,6 +106,7 @@ export const summarize = (entry: QueueEntry): EntrySummary => {
       lastObserved: props.last_observed,
       uncertaintyM: props.position_uncertainty_m,
       count: 1,
+      access: accessStateOf(props),
     }
   }
   const props = entry.members.map((member) => member.properties)
@@ -117,6 +120,7 @@ export const summarize = (entry: QueueEntry): EntrySummary => {
     lastObserved: latest(props.map((p) => p.last_observed)),
     uncertaintyM: Math.max(...props.map((p) => p.position_uncertainty_m)),
     count: entry.members.length,
+    access: mostSevereAccess(props.map(accessStateOf)),
   }
 }
 

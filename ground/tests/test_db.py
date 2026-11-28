@@ -14,6 +14,7 @@ from firepoint_eo.contract import Evidence, EvidenceKind, Sensor
 from firepoint_eo.fusion import FusionParams
 from firepoint_ground import audit, service
 from firepoint_ground.db import MIGRATIONS_DIR, create_pool, migrate
+from firepoint_ground.evidence import ACCESS_OBSTRUCTION, parse_evidence
 from firepoint_ground.fusion import refuse
 from firepoint_ground.heartbeat import record_heartbeat
 from firepoint_ground.schemas import Heartbeat
@@ -278,3 +279,140 @@ def test_fusion_does_not_revert_a_review_committed_while_it_runs(dsn):
     assert status == "confirmed"
     assert history == [("ivan", "pending_review", "rejected"), ("olena", "rejected", "confirmed")]
     assert verdict.ok
+
+
+def access_obstruction(observed_at: datetime) -> Evidence:
+    return parse_evidence(
+        {
+            "kind": ACCESS_OBSTRUCTION,
+            "sensor": "thermal-ground",
+            "observed_at": observed_at.isoformat().replace("+00:00", "Z"),
+            "geometry": {"type": "Point", "coordinates": [31.1229, 50.4512]},
+            "centroid": [31.1229, 50.4512],
+            "position_uncertainty_m": 25.0,
+            "confidence": 0.7,
+            "magnitude": 34.0,
+            "magnitude_unit": "s",
+            "attrs": {"corridor_id": "north-gate", "corridor_name": "North gate driveway", "relative_only": True},
+        }
+    )
+
+
+DEMO_SITES = {
+    "type": "FeatureCollection",
+    "features": [
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [31.1241, 50.4523]},
+            "properties": {"name": "Aid delivery point A (demo)", "kind": "aid_delivery", "weight": 1.0},
+        },
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [31.1197, 50.4499]},
+            "properties": {"name": "Aid delivery point B (demo)", "kind": "aid_delivery", "weight": 1.0},
+        },
+    ],
+}
+
+
+class MemoryStore:
+    def presign(self, key: str) -> str:
+        return f"memory://{key}"
+
+
+async def obstructed_candidate(pool: asyncpg.Pool) -> tuple[str, int]:
+    async with pool.acquire() as conn:
+        await conn.executemany(
+            "INSERT INTO sites(site_id, name, kind, weight, source, geom) VALUES ($1,$2,$3,$4,$5, ST_SetSRID(ST_MakePoint($6,$7),4326))",
+            service._site_rows(DEMO_SITES),
+        )
+    await store(pool, access_obstruction(datetime.now(UTC) - timedelta(minutes=5)))
+    await refuse(pool, 30, FusionParams())
+    key, revision = await pool.fetchrow("SELECT candidate_key::text, revision FROM candidates WHERE active")
+    return key, revision
+
+
+def test_access_obstruction_fuses_and_links_to_the_nearest_designated_site(dsn):
+    async def scenario():
+        pool = await create_pool(dsn, 1, 4)
+        try:
+            key, _ = await obstructed_candidate(pool)
+            return await service.get_candidate(pool, MemoryStore(), key)
+        finally:
+            await pool.close()
+
+    props = asyncio.run(scenario())["properties"]
+    assert props["nearest_site"]["name"] == "Aid delivery point A (demo)"
+    assert props["passability"] is None and props["passability_history"] == []
+    (ev,) = props["evidence"]
+    assert ev["kind"] == ACCESS_OBSTRUCTION and ev["attrs"]["corridor_name"] == "North gate driveway"
+    assert ev["nearest_site"]["name"] == "Aid delivery point A (demo)" and 100 < ev["nearest_site"]["distance_m"] < 250
+
+
+def test_passability_goes_through_the_review_chain_with_optimistic_revisions(dsn):
+    async def scenario():
+        pool = await create_pool(dsn, 1, 4)
+        try:
+            key, revision = await obstructed_candidate(pool)
+            first = await service.set_passability(pool, key, "not_passable", "parked truck across the gate", revision, "ivan")
+            with pytest.raises(service.ConflictError):
+                await service.set_passability(pool, key, "passable", None, revision, "olena")
+            with pytest.raises(service.ConflictError):
+                await service.review(pool, key, "confirmed", None, revision, "olena")
+            second = await service.set_passability(pool, key, "passable_with_difficulties", None, first.revision, "olena")
+            confirmed = await service.review(pool, key, "confirmed", None, second.revision, "olena")
+            cleared = await service.set_passability(pool, key, None, "Undo", confirmed.revision, "olena")
+            rows = await pool.fetch("SELECT event_type, from_status, to_status, actor, note FROM review_actions ORDER BY seq")
+            detail = await service.get_candidate(pool, MemoryStore(), key)
+            page = await audit.list_reviews(pool, audit.ReviewFilter(event_type="passability"), 10)
+            return first, cleared, [tuple(r) for r in rows], detail, page, await audit.verify(pool)
+        finally:
+            await pool.close()
+
+    first, cleared, rows, detail, page, verdict = asyncio.run(scenario())
+    assert first.passability == "not_passable" and cleared.passability is None
+    assert rows == [
+        ("passability", "unassessed", "not_passable", "ivan", "parked truck across the gate"),
+        ("passability", "not_passable", "passable_with_difficulties", "olena", None),
+        ("review", "pending_review", "confirmed", "olena", None),
+        ("passability", "passable_with_difficulties", "unassessed", "olena", "Undo"),
+    ]
+    assert [r["to_status"] for r in detail["properties"]["reviews"]] == ["confirmed"]
+    assert [r["to_status"] for r in detail["properties"]["passability_history"]] == ["not_passable", "passable_with_difficulties", "unassessed"]
+    assert detail["properties"]["passability"] is None
+    assert [item["event_type"] for item in page["items"]] == ["passability"] * 3
+    assert (verdict.ok, verdict.checked) == (True, 4)
+
+
+def test_passability_is_refused_without_access_obstruction_evidence(dsn):
+    async def scenario():
+        pool = await create_pool(dsn, 1, 4)
+        try:
+            await store(pool, evidence(datetime.now(UTC) - timedelta(hours=1), "scene-a"))
+            await refuse(pool, 30, FusionParams())
+            key, revision = await pool.fetchrow("SELECT candidate_key::text, revision FROM candidates WHERE active")
+            with pytest.raises(service.NotApplicableError):
+                await service.set_passability(pool, key, "passable", None, revision, "ivan")
+            after = await pool.fetchval("SELECT revision FROM candidates WHERE candidate_key = $1::uuid", key)
+            return await pool.fetchval("SELECT count(*) FROM review_actions"), after, revision
+        finally:
+            await pool.close()
+
+    audit_rows, revision_after, revision_before = asyncio.run(scenario())
+    assert audit_rows == 0 and revision_after == revision_before
+
+
+def test_fusion_keeps_the_operator_passability(dsn):
+    async def scenario():
+        pool = await create_pool(dsn, 1, 4)
+        try:
+            key, revision = await obstructed_candidate(pool)
+            await service.set_passability(pool, key, "not_passable", None, revision, "ivan")
+            await store(pool, access_obstruction(datetime.now(UTC) - timedelta(minutes=1)))
+            await refuse(pool, 30, FusionParams())
+            return key, await pool.fetchrow("SELECT candidate_key::text AS key, passability FROM candidates WHERE active")
+        finally:
+            await pool.close()
+
+    key, row = asyncio.run(scenario())
+    assert row["key"] == key and row["passability"] == "not_passable"

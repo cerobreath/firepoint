@@ -1,8 +1,18 @@
 import { lazy, Suspense, useRef, useState } from "react"
 
-import type { Evidence } from "@/types/api"
-
+import { Badge } from "@/components/ui/badge"
 import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import type { Evidence } from "@/types/api"
+import { isAccessObstruction } from "@/utils/passability"
+
+import { formatUncertainty } from "../utils/coordinates"
+import {
+  accessSite,
+  corridorName,
   evidenceValue,
   groundMeasures,
   groundSource,
@@ -12,9 +22,15 @@ import {
   groupGroundEvidence,
   hasCrop,
   isGround,
+  isRelativeContrast,
   kindLabel,
   LANE_OF_SENSOR,
   newestFirst,
+  type PositionSource,
+  positionSource,
+  relativeContrast,
+  relativeContrastNote,
+  staticSeconds,
 } from "../utils/evidence-format"
 import { formatObservedAt, formatUtcClock } from "../utils/timeline"
 
@@ -48,6 +64,54 @@ function SatelliteRow({ evidence }: { evidence: Evidence }) {
   )
 }
 
+function RelativeContrast({ evidence }: { evidence: Evidence }) {
+  const note = relativeContrastNote(evidence)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          className="w-fit text-[13px] leading-4 text-text-1 underline decoration-hairline-strong decoration-dotted underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <span>{relativeContrast(evidence)}</span>
+          <span className="sr-only">. {note}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{note}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function PositionSourceBadge({ source }: { source: PositionSource }) {
+  const badge = (
+    <Badge
+      variant="outline"
+      tabIndex={source.siteName ? 0 : undefined}
+      className="h-4 rounded-[2px] border-hairline-strong px-1 text-[11px] font-normal text-text-2"
+    >
+      <span>{source.label}</span>
+      {source.siteName && <span className="sr-only">, {source.siteName}</span>}
+    </Badge>
+  )
+  if (!source.siteName) return badge
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{badge}</TooltipTrigger>
+      <TooltipContent side="bottom">{source.siteName}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function GroundPosition({ evidence }: { evidence: Evidence }) {
+  const source = positionSource(evidence)
+  return (
+    <span className="flex items-center gap-1.5 pt-0.5 text-xs leading-4 text-text-2">
+      <span>Position {formatUncertainty(evidence.position_uncertainty_m)}</span>
+      {source && <PositionSourceBadge source={source} />}
+    </span>
+  )
+}
+
 type GroundRowProps = {
   lead: Evidence
   count: number
@@ -55,9 +119,47 @@ type GroundRowProps = {
   onOpenCrop: (crop: GroundCrop, trigger: HTMLElement) => void
 }
 
+const formatDistance = (meters: number) =>
+  meters >= 1000
+    ? `${(meters / 1000).toFixed(1)} km`
+    : `${Math.round(meters)} m`
+
+function AccessDetails({ evidence }: { evidence: Evidence }) {
+  const corridor = corridorName(evidence)
+  const seconds = staticSeconds(evidence)
+  const site = accessSite(evidence)
+  return (
+    <>
+      {corridor && (
+        <span className="pt-1 text-sm leading-[18px] text-text-1">
+          {corridor}
+        </span>
+      )}
+      {seconds !== null && (
+        <span className="text-[13px] leading-4 text-text-1">
+          Static {Math.round(seconds)} s
+        </span>
+      )}
+      {site && (
+        <span className="text-[13px] leading-4 text-text-1">
+          {site.name}
+          {site.distanceM !== null && (
+            <span className="text-text-2">
+              {" "}
+              · {formatDistance(site.distanceM)}
+            </span>
+          )}
+        </span>
+      )}
+      <GroundPosition evidence={evidence} />
+    </>
+  )
+}
+
 function GroundRow({ lead, count, onCropExpired, onOpenCrop }: GroundRowProps) {
-  const verdict = groundVerdict(lead)
-  const measures = groundMeasures(lead)
+  const access = isAccessObstruction(lead)
+  const verdict = access ? null : groundVerdict(lead)
+  const measures = access ? null : groundMeasures(lead)
   const earlier = count - 1
   return (
     <li className="flex gap-3 border-t border-hairline pt-1.5">
@@ -85,6 +187,14 @@ function GroundRow({ lead, count, onCropExpired, onOpenCrop }: GroundRowProps) {
         )}
         {measures && (
           <span className="text-[13px] leading-4 text-text-1">{measures}</span>
+        )}
+        {access ? (
+          <AccessDetails evidence={lead} />
+        ) : (
+          <>
+            {isRelativeContrast(lead) && <RelativeContrast evidence={lead} />}
+            <GroundPosition evidence={lead} />
+          </>
         )}
         <span className="truncate pt-0.5 text-xs leading-4 text-text-2">
           {groundSource(lead)} · {formatUtcClock(lead.observed_at)}

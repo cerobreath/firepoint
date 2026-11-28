@@ -1,7 +1,15 @@
 import type { Evidence, Sensor } from "@/types/api"
-import { groundSource, newestFirst } from "@/utils/ground-evidence"
+import {
+  groundSource,
+  isRelativeContrast,
+  newestFirst,
+  relativeContrastShort,
+} from "@/utils/ground-evidence"
 
 export {
+  accessSite,
+  accessSummary,
+  corridorName,
   cropDescription,
   cropTitle,
   type GroundCrop,
@@ -11,8 +19,16 @@ export {
   groundVerdict,
   hasCrop,
   isGround,
+  isRelativeContrast,
   kindLabel,
+  isRelativeOnly,
   newestFirst,
+  type PositionSource,
+  positionSource,
+  relativeContrast,
+  relativeContrastNote,
+  relativeContrastShort,
+  staticSeconds,
 } from "@/utils/ground-evidence"
 
 export type SensorLane = "radar" | "optical" | "thermal" | "ground"
@@ -56,6 +72,7 @@ const pixels = (count: number) => {
 
 export function evidenceValue(evidence: Evidence): string {
   const { kind, magnitude, magnitude_unit: unit, attrs } = evidence
+  if (isRelativeContrast(evidence)) return relativeContrastShort(evidence)
   if (kind === "backscatter_change" && unit === "z")
     return `${sigmaSign(attrs?.direction)}${magnitude.toFixed(1)}σ`
   if (kind === "active_fire" && unit === "px") return pixels(magnitude)
@@ -69,7 +86,7 @@ export type GroundGroup = { lead: Evidence; count: number }
 export function groupGroundEvidence(evidence: Evidence[]): GroundGroup[] {
   const groups = new Map<string, GroundGroup>()
   for (const item of newestFirst(evidence)) {
-    const key = groundSource(item)
+    const key = `${groundSource(item)}|${item.kind}`
     const group = groups.get(key)
     if (group) group.count += 1
     else groups.set(key, { lead: item, count: 1 })

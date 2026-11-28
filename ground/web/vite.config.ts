@@ -27,6 +27,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": { target: api, changeOrigin: false, xfwd: true },
+      "/basemap": { target: api, changeOrigin: false },
       "/healthz": api,
       "/readyz": api,
     },

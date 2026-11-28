@@ -105,6 +105,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${FP_BASEMAP_DIR:-../../data/firepoint/basemap}:/srv/basemap:ro
       - caddydata:/data
     ports: ["8080:8080", "8443:8443"]
     depends_on: [api]

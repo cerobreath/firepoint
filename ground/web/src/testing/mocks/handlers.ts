@@ -6,8 +6,10 @@ import type {
   CandidateDetail,
   Device,
   Feed,
+  Passability,
   Readiness,
   ReviewStatus,
+  SiteCollection,
   StreamStatus,
   Surface,
   Whoami,
@@ -65,6 +67,7 @@ export const db = {
   surface: kyivSurface(),
   feeds: [] as Feed[],
   devices: [] as Device[],
+  sites: { type: "FeatureCollection", features: [] } as SiteCollection,
   streams: {} as Record<string, StreamStatus>,
   readiness: READY,
   session: null as Whoami | null,
@@ -79,6 +82,7 @@ export type DbSeed = {
   surface?: Surface
   feeds?: Feed[]
   devices?: Device[]
+  sites?: SiteCollection
   streams?: Record<string, StreamStatus>
   readiness?: Readiness
 }
@@ -94,6 +98,7 @@ export const resetDb = (seed: DbSeed = {}) => {
   db.surface = seed.surface ?? kyivSurface()
   db.feeds = seed.feeds ?? kyivFeeds()
   db.devices = seed.devices ?? kyivDevices()
+  db.sites = seed.sites ?? { type: "FeatureCollection", features: [] }
   db.streams = seed.streams ?? {}
   db.readiness = seed.readiness ?? READY
 }
@@ -261,6 +266,72 @@ export const handlers = [
     })
   }),
 
+  http.post(
+    "*/api/v1/candidates/:key/passability",
+    async ({ params, request }) => {
+      db.requests.push(request.clone())
+      const principal = principalOf(request)
+      if (!principal) return unauthorized()
+      if (!principal.can_review) return forbidden()
+      const body = (await request.json()) as {
+        passability: Passability | null
+        note: string | null
+        expected_revision: number
+      }
+      const candidate = findCandidate(String(params.key))
+      if (!candidate) return notFound()
+      const props = candidate.properties
+      if (!props.active)
+        return conflict("candidate was merged or retired; reload the queue")
+      if (props.revision !== body.expected_revision)
+        return conflict(
+          `revision is ${props.revision}, expected ${body.expected_revision}: someone changed it`
+        )
+      if (!props.evidence.some((e) => e.kind === "access_obstruction"))
+        return HttpResponse.json(
+          { detail: "passability applies only to access obstructions" },
+          { status: 422 }
+        )
+      const at = new Date().toISOString()
+      const from = props.passability ?? "unassessed"
+      const to = body.passability ?? "unassessed"
+      props.passability_history = [
+        ...(props.passability_history ?? []),
+        {
+          from_status: from,
+          to_status: to,
+          actor: principal.name,
+          note: body.note ?? null,
+          at,
+        },
+      ]
+      props.passability = body.passability
+      props.passability_changed_at = at
+      props.revision += 1
+      const seq = (db.audit.at(-1)?.seq ?? 0) + 1
+      db.audit.push({
+        seq,
+        at,
+        actor: principal.name,
+        event_type: "passability",
+        from_status: from,
+        to_status: to,
+        candidate_key: candidate.id,
+        candidate_rank: props.rank,
+        note: body.note ?? null,
+        hash: auditHashOf(seq),
+      })
+      return HttpResponse.json({
+        candidate_key: candidate.id,
+        passability: props.passability,
+        revision: props.revision,
+        passability_changed_at: at,
+      })
+    }
+  ),
+
+  http.get("*/api/v1/sites", () => HttpResponse.json(db.sites)),
+
   http.get("*/api/v1/surface", ({ request }) => {
     const url = new URL(request.url)
     const minP = Number(url.searchParams.get("min_p") ?? 0.01)
@@ -360,12 +431,14 @@ export const handlers = [
     const actor = url.searchParams.get("actor")
     const candidate = url.searchParams.get("candidate")
     const toStatus = url.searchParams.get("to_status")
+    const eventType = url.searchParams.get("event_type")
     const matching = [...db.audit]
       .reverse()
       .filter((e) => e.seq < before)
       .filter((e) => !actor || e.actor === actor)
       .filter((e) => !candidate || e.candidate_key === candidate)
       .filter((e) => !toStatus || e.to_status === toStatus)
+      .filter((e) => !eventType || (e.event_type ?? "review") === eventType)
     const items = matching.slice(0, limit).map((entry) => ({
       ...entry,
       candidate_rank: findCandidate(entry.candidate_key)?.properties.active

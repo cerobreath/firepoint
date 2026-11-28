@@ -30,6 +30,10 @@ const INVALIDATIONS: InvalidationMap = {
     ...candidateChanged(p.candidate_key),
     reviewKeys.all,
   ],
+  "candidate.passability": (p) => [
+    ...candidateChanged(p.candidate_key),
+    reviewKeys.all,
+  ],
   "surface.updated": () => [surfaceKeys.all],
   "mc.updated": () => [candidateKeys.all],
   "evidence.ingested": () => [

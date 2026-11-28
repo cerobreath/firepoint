@@ -1,5 +1,10 @@
 import type { ReviewsFilters } from "@/lib/api/reviews/keys"
-import type { AuditEntry, ReviewStatus } from "@/types/api"
+import {
+  type AuditEntry,
+  isPassabilityEntry,
+  type ReviewStatus,
+} from "@/types/api"
+import { ACCESS_STATE_NAME } from "@/utils/passability"
 
 export const SYSTEM_ACTOR = "system"
 
@@ -9,12 +14,13 @@ export const STATUS_TEXT: Record<ReviewStatus, string> = {
   rejected: "Rejected",
 }
 
-export type AuditAction = "confirm" | "reject" | "reopen" | "system"
+export type AuditAction = "confirm" | "reject" | "reopen" | "access" | "system"
 
 export const AUDIT_ACTIONS: readonly AuditAction[] = [
   "confirm",
   "reject",
   "reopen",
+  "access",
   "system",
 ]
 
@@ -22,6 +28,7 @@ export const ACTION_LABEL: Record<AuditAction, string> = {
   confirm: "Confirm",
   reject: "Reject",
   reopen: "Reopen",
+  access: "Access",
   system: "System",
 }
 
@@ -32,6 +39,7 @@ const isSystem = (entry: AuditEntry) => entry.actor === SYSTEM_ACTOR
 
 export function actionOf(entry: AuditEntry): AuditAction {
   if (isSystem(entry)) return "system"
+  if (isPassabilityEntry(entry)) return "access"
   if (entry.to_status === "confirmed") return "confirm"
   if (entry.to_status === "rejected") return "reject"
   return "reopen"
@@ -46,6 +54,7 @@ const SERVER_FILTER_OF_ACTION: Record<AuditAction, ReviewsFilters> = {
   confirm: { toStatus: "confirmed" },
   reject: { toStatus: "rejected" },
   reopen: { toStatus: "pending_review" },
+  access: { eventType: "passability" },
   system: { actor: SYSTEM_ACTOR },
 }
 
@@ -58,7 +67,9 @@ export const operatorName = (actor: string) =>
   actor === SYSTEM_ACTOR ? "System" : actor
 
 export const actionText = (entry: AuditEntry) =>
-  `${STATUS_TEXT[entry.from_status]} → ${STATUS_TEXT[entry.to_status]}`
+  isPassabilityEntry(entry)
+    ? `Access: ${ACCESS_STATE_NAME[entry.from_status]} → ${ACCESS_STATE_NAME[entry.to_status]}`
+    : `${STATUS_TEXT[entry.from_status]} → ${STATUS_TEXT[entry.to_status]}`
 
 export type ParsedReason = { reason: string; note: string | null }
 

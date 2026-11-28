@@ -1,10 +1,11 @@
 import type {
-  AuditEntry,
   CandidateDetail,
   CandidateDetailProperties,
   Device,
   Evidence,
   Feed,
+  PassabilityAuditEntry,
+  ReviewAuditEntry,
   Stats,
   Surface,
 } from "@/types/api"
@@ -129,6 +130,37 @@ export const createThermalEvidence = (over: Partial<Evidence> = {}): Evidence =>
     ...over,
   })
 
+export const createAccessObstruction = (
+  over: Partial<Evidence> = {}
+): Evidence =>
+  createThermalEvidence({
+    kind: "access_obstruction",
+    observed_at: "2026-11-28T14:55:00+00:00",
+    confidence: 0.7,
+    magnitude: 34,
+    magnitude_unit: "s",
+    crop_url: "https://storage.example.org/crops/fp-edge-01-0002.jpg",
+    attrs: {
+      corridor_id: "north-gate",
+      corridor_name: "North gate driveway",
+      site_name: "Aid delivery point A (demo)",
+      position_source: "fixed-site",
+      relative_only: true,
+      bbox_xywh: [300, 200, 60, 40],
+      area_px: 2400,
+      persistence_s: 34,
+      method: "background_roi",
+      latched: true,
+    },
+    nearest_site: {
+      name: "Aid delivery point A (demo)",
+      kind: "aid_delivery",
+      distance_m: 180,
+      source: "demo:designated-sites-demo",
+    },
+    ...over,
+  })
+
 export const createDevice = (over: Partial<Device> = {}): Device => ({
   device_id: "fp-edge-01",
   label: "Pi 5 bench rig",
@@ -172,8 +204,8 @@ export const createFeed = (over: Partial<Feed> = {}): Feed => ({
 })
 
 export const createAuditEntry = (
-  over: Partial<AuditEntry> = {}
-): AuditEntry => ({
+  over: Partial<ReviewAuditEntry> = {}
+): ReviewAuditEntry => ({
   seq: 1,
   at: "2026-11-28T14:58:00.000Z",
   actor: "Denys Lysenok",
@@ -183,5 +215,21 @@ export const createAuditEntry = (
   candidate_rank: 1,
   note: null,
   hash: "a".repeat(64),
+  ...over,
+})
+
+export const createPassabilityAuditEntry = (
+  over: Partial<PassabilityAuditEntry> = {}
+): PassabilityAuditEntry => ({
+  seq: 1,
+  at: "2026-11-28T15:02:00.000Z",
+  actor: "Denys Lysenok",
+  event_type: "passability",
+  from_status: "unassessed",
+  to_status: "not_passable",
+  candidate_key: "11111111-1111-4111-8111-111111111111",
+  candidate_rank: 1,
+  note: null,
+  hash: "b".repeat(64),
   ...over,
 })

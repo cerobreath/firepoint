@@ -6,6 +6,7 @@ const KIND_LABEL: Record<string, string> = {
   active_fire: "Active fire",
   frp_hotspot: "Thermal hotspot (FRP)",
   thermal_anomaly: "Thermal ground",
+  access_obstruction: "Access obstruction",
 }
 
 export const kindLabel = (evidence: Pick<Evidence, "kind">) => {
@@ -63,6 +64,38 @@ export function groundMeasures(evidence: Evidence): string | null {
 export const groundSource = (evidence: Evidence) =>
   evidence.device_id ?? evidence.source
 
+export const corridorName = (evidence: Evidence) =>
+  stringAttr(evidence, "corridor_name") ?? stringAttr(evidence, "corridor_id")
+
+export const staticSeconds = (evidence: Evidence) =>
+  evidence.magnitude_unit === "s"
+    ? evidence.magnitude
+    : numberAttr(evidence, "persistence_s")
+
+export function accessSummary(evidence: Evidence): string {
+  const corridor = corridorName(evidence)
+  const seconds = staticSeconds(evidence)
+  return [
+    kindLabel(evidence),
+    corridor,
+    seconds !== null ? `static ${Math.round(seconds)} s` : null,
+  ]
+    .filter((part): part is string => part !== null)
+    .join(" · ")
+}
+
+export type AccessSite = { name: string; distanceM: number | null }
+
+export function accessSite(evidence: Evidence): AccessSite | null {
+  const linked = evidence.nearest_site
+  const reported = stringAttr(evidence, "site_name")
+  if (linked) return { name: linked.name, distanceM: linked.distance_m }
+  return reported ? { name: reported, distanceM: null } : null
+}
+
+export const isRelativeOnly = (evidence: Evidence) =>
+  evidence.attrs?.relative_only === true
+
 export const newestFirst = (evidence: Evidence[]) =>
   [...evidence].sort((a, b) => b.observed_at.localeCompare(a.observed_at))
 
@@ -80,12 +113,61 @@ export const groundCropsNewestFirst = (evidence: Evidence[]): GroundCrop[] =>
 export const cropTitle = (evidence: Evidence, observedAt: string) =>
   `${kindLabel(evidence)} · ${groundSource(evidence)} · ${observedAt} UTC`
 
+export const RELATIVE_CONTRAST_NOTE =
+  "non-radiometric camera: z = contrast above scene, not temperature"
+
+export const isRelativeContrast = (evidence: Evidence) =>
+  evidence.magnitude_unit === "z" &&
+  (evidence.attrs?.relative_only === true || isGround(evidence))
+
+export const relativeContrastNote = (evidence: Evidence) =>
+  stringAttr(evidence, "note") ?? RELATIVE_CONTRAST_NOTE
+
+const sigma = (evidence: Evidence) => `${evidence.magnitude.toFixed(1)}σ`
+
+export const relativeContrast = (evidence: Evidence) =>
+  `contrast ${sigma(evidence)} above scene (relative, not °C)`
+
+export const relativeContrastShort = (evidence: Evidence) =>
+  `${sigma(evidence)} relative contrast`
+
+const POSITION_SOURCE_LABEL: Record<string, string> = {
+  "fixed-site": "Fixed site (entered)",
+  gnss: "GNSS",
+  "galileo-osnma": "Galileo OSNMA",
+  "drone-projected": "Drone, projected",
+  "drone-position": "Drone position",
+  "drone-last-pose": "Drone, last pose",
+  "launch-site": "Launch site",
+}
+
+export type PositionSource = { label: string; siteName: string | null }
+
+const siteNameOf = (evidence: Evidence) => {
+  const direct = stringAttr(evidence, "site_name")
+  if (direct) return direct
+  const geo = evidence.attrs?.geo
+  if (typeof geo !== "object" || geo === null) return null
+  const nested = (geo as Record<string, unknown>).site_name
+  return typeof nested === "string" && nested.length > 0 ? nested : null
+}
+
+export function positionSource(evidence: Evidence): PositionSource | null {
+  if (!isGround(evidence)) return null
+  const source = stringAttr(evidence, "position_source")
+  if (!source) return null
+  return {
+    label: POSITION_SOURCE_LABEL[source] ?? source,
+    siteName: siteNameOf(evidence),
+  }
+}
+
 export function cropDescription(evidence: Evidence): string {
-  const zScore =
-    evidence.magnitude_unit === "z"
-      ? `z ${evidence.magnitude.toFixed(1)}`
-      : null
-  return [groundVerdict(evidence), groundMeasures(evidence), zScore]
+  if (evidence.kind === "access_obstruction") return accessSummary(evidence)
+  const contrast = isRelativeContrast(evidence)
+    ? relativeContrastShort(evidence)
+    : null
+  return [groundVerdict(evidence), groundMeasures(evidence), contrast]
     .filter((part): part is string => part !== null)
     .join(" · ")
 }

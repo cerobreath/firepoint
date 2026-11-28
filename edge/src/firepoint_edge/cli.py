@@ -21,6 +21,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("config", type=Path)
+    check = sub.add_parser("check-service-source")
+    check.add_argument("config", type=Path)
     rp = sub.add_parser("replay")
     rp.add_argument("video", type=Path)
     rp.add_argument("--out", type=Path, default=None, help="annotated MP4")
@@ -34,6 +36,13 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     try:
+        if a.cmd == "check-service-source":
+            cfg = load(a.config)
+            if not cfg.source.startswith("rtsp://"):
+                raise ConfigError("the sandboxed systemd service requires an RTSP source; use MediaMTX for /dev/video cameras")
+            if cfg.platform.kind == "drone" and not cfg.platform.replay_pose and not cfg.platform.mavlink.startswith(("udpin:", "udpout:", "udp:", "tcp:")):
+                raise ConfigError("the sandboxed systemd service requires network MAVLink; use mavlink-router for serial telemetry")
+            return 0
         if a.cmd == "run":
             EdgeNode(load(a.config)).run()
             return 0
@@ -58,8 +67,11 @@ def replay(cfg: EdgeConfig, out: Path | None, pose_offset_s: float = 0.0) -> int
     node = EdgeNode(cfg)
     node.start_pose_source(t0_mono=pose_offset_s)
     cap = cv2.VideoCapture(cfg.source)
-    src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
-    step = max(1, round(src_fps / cfg.target_fps))
+    src_fps = cap.get(cv2.CAP_PROP_FPS)
+    if not 0 < src_fps < float("inf"):
+        src_fps = 25.0
+    output_fps = min(src_fps, cfg.target_fps)
+    next_sample = 0
     writer = None
     t0 = datetime.now(UTC)
     i = 0
@@ -69,10 +81,11 @@ def replay(cfg: EdgeConfig, out: Path | None, pose_offset_s: float = 0.0) -> int
         ok, frame = cap.read()
         if not ok:
             break
-        i += 1
-        if i % step:
-            continue
         ts = i / src_fps
+        i += 1
+        if ts + 1e-9 < next_sample / output_fps:
+            continue
+        next_sample += 1
         alerts += node.step(frame, t0 + timedelta(seconds=ts), ts, keep_preview=False)
         if out is not None:
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -87,8 +100,9 @@ def replay(cfg: EdgeConfig, out: Path | None, pose_offset_s: float = 0.0) -> int
             )
             if writer is None:
                 out.parent.mkdir(parents=True, exist_ok=True)
-                writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), cfg.target_fps, (img.shape[1], img.shape[0]))
+                writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), output_fps, (img.shape[1], img.shape[0]))
             writer.write(img)
+    cap.release()
     if writer is not None:
         writer.release()
     lat = sorted(node.lat)

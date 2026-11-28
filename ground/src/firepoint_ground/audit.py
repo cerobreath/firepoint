@@ -15,6 +15,7 @@ AUDIT_CHAIN_SEQ = Gauge("fp_audit_chain_seq", "Sequence number of the newest aud
 
 GENESIS_HASH = bytes(32)
 EVENT_TYPE_REVIEW = "review"
+EVENT_TYPE_PASSABILITY = "passability"
 MAX_SAFE_INTEGER = 2**53 - 1
 _AUDIT_LOCK = 0x46504155
 _APPEND_ONLY_TRIGGER = "review_actions_append_only"
@@ -78,11 +79,12 @@ class ReviewRecord:
     actor: str
     note: str | None
     at: datetime
+    event_type: str = EVENT_TYPE_REVIEW
 
     def fields(self) -> dict:
         return {
             "seq": self.seq,
-            "event_type": EVENT_TYPE_REVIEW,
+            "event_type": self.event_type,
             "candidate_key": self.candidate_key,
             "from_status": self.from_status,
             "to_status": self.to_status,
@@ -168,10 +170,20 @@ def _record_from_row(row: asyncpg.Record, seq: int | None = None) -> ReviewRecor
         actor=row["actor"],
         note=row["note"],
         at=row["at"],
+        event_type=row.get("event_type", EVENT_TYPE_REVIEW),
     )
 
 
-async def append_review(conn: asyncpg.Connection, *, candidate_key: str, from_status: str, to_status: str, actor: str, note: str | None) -> ChainEntry:
+async def append_review(
+    conn: asyncpg.Connection,
+    *,
+    candidate_key: str,
+    from_status: str,
+    to_status: str,
+    actor: str,
+    note: str | None,
+    event_type: str = EVENT_TYPE_REVIEW,
+) -> ChainEntry:
     await conn.execute("SELECT pg_advisory_xact_lock($1)", _AUDIT_LOCK)
     head = await conn.fetchrow("SELECT seq, hash FROM review_actions ORDER BY seq DESC LIMIT 1")
     at = await conn.fetchval("SELECT date_trunc('milliseconds', clock_timestamp())")
@@ -183,11 +195,12 @@ async def append_review(conn: asyncpg.Connection, *, candidate_key: str, from_st
         actor=actor,
         note=note,
         at=at,
+        event_type=event_type,
     )
     entry = link(bytes(head["hash"]) if head else GENESIS_HASH, record)
     await conn.execute(
-        """INSERT INTO review_actions(seq, candidate_key, from_status, to_status, actor, note, at, prev_hash, hash)
-           VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9)""",
+        """INSERT INTO review_actions(seq, candidate_key, from_status, to_status, actor, note, at, prev_hash, hash, event_type)
+           VALUES ($1, $2::uuid, $3, $4, $5, $6, $7, $8, $9, $10)""",
         record.seq,
         record.candidate_key,
         record.from_status,
@@ -197,6 +210,7 @@ async def append_review(conn: asyncpg.Connection, *, candidate_key: str, from_st
         record.at,
         entry.prev_hash,
         entry.hash,
+        record.event_type,
     )
     return entry
 
@@ -217,7 +231,9 @@ async def head(conn: asyncpg.Connection) -> dict:
 async def verify(pool: asyncpg.Pool, anchor: Anchor | None = None) -> ChainVerdict:
     replay = ChainReplay(anchor)
     async with pool.acquire() as conn, conn.transaction(isolation="repeatable_read", readonly=True):
-        rows = conn.cursor("SELECT seq, candidate_key, from_status, to_status, actor, note, at, prev_hash, hash FROM review_actions ORDER BY seq", prefetch=500)
+        rows = conn.cursor(
+            "SELECT seq, candidate_key, from_status, to_status, actor, note, at, prev_hash, hash, event_type FROM review_actions ORDER BY seq", prefetch=500
+        )
         async for r in rows:
             if not replay.feed(ChainEntry(_record_from_row(r), bytes(r["prev_hash"]), bytes(r["hash"]))):
                 break
@@ -245,6 +261,7 @@ class ReviewFilter:
     actor: str | None = None
     candidate: str | None = None
     to_status: str | None = None
+    event_type: str | None = None
 
 
 def review_page_query(filters: ReviewFilter, limit: int) -> tuple[str, list]:
@@ -254,12 +271,13 @@ def review_page_query(filters: ReviewFilter, limit: int) -> tuple[str, list]:
         ("r.actor =", filters.actor, ""),
         ("r.candidate_key =", filters.candidate, "::uuid"),
         ("r.to_status =", filters.to_status, ""),
+        ("r.event_type =", filters.event_type, ""),
     ):
         if value is not None:
             args.append(value)
             where.append(f"{condition} ${len(args)}{cast}")
     args.append(limit + 1)
-    sql = f"""SELECT r.seq, r.at, r.actor, r.from_status, r.to_status, r.candidate_key::text AS candidate_key,
+    sql = f"""SELECT r.seq, r.at, r.actor, r.event_type, r.from_status, r.to_status, r.candidate_key::text AS candidate_key,
                      CASE WHEN c.active THEN c.rank END AS candidate_rank, r.note, r.hash
               FROM review_actions r LEFT JOIN candidates c USING (candidate_key)
               {"WHERE " + " AND ".join(where) if where else ""}

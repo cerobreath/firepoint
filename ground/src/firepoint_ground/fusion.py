@@ -15,6 +15,7 @@ from firepoint_eo.fusion import FusionParams, fuse
 from firepoint_eo.sites import Site
 
 from . import audit, bus
+from .evidence import parse_evidence
 from .identity import Persisted, assign
 from .mc import MCParams, simulate
 from .surface import SurfaceParams, cell_area_m2, cell_polygon_wkt
@@ -49,7 +50,7 @@ async def _load(conn: asyncpg.Connection, window_days: int) -> tuple[list[Eviden
         "SELECT payload, observed_at FROM evidence WHERE observed_at >= now() - make_interval(days => $1) ORDER BY evidence_id",
         window_days,
     )
-    evs = [Evidence.from_dict(r["payload"]) for r in rows]
+    evs = [parse_evidence(r["payload"]) for r in rows]
     observed = {e.evidence_id: r["observed_at"] for e, r in zip(evs, rows, strict=True)}
     srows = await conn.fetch("SELECT name, kind, ST_X(geom) AS lon, ST_Y(geom) AS lat, weight, source FROM sites")
     sites = [Site(r["name"], r["kind"], r["lon"], r["lat"], r["weight"], r["source"]) for r in srows]
@@ -66,7 +67,8 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
 
         prow = await conn.fetch(
             """SELECT c.candidate_key::text AS key, c.status, c.status_changed_at, c.created_at, c.fusion_id::text AS fusion_id,
-                      c.rank, c.score, c.confidence, coalesce(array_agg(ce.evidence_id::text) FILTER (WHERE ce.evidence_id IS NOT NULL), '{}') AS ev
+                      c.rank, c.score, c.confidence, c.position_uncertainty_m,
+                      coalesce(array_agg(ce.evidence_id::text) FILTER (WHERE ce.evidence_id IS NOT NULL), '{}') AS ev
                FROM candidates c LEFT JOIN candidate_evidence ce USING (candidate_key)
                WHERE c.active GROUP BY c.candidate_key"""
         )
@@ -106,7 +108,12 @@ async def refuse(pool: asyncpg.Pool, window_days: int, params: FusionParams, sur
                 change = "created"
             else:
                 p = prev[key]
-                same = p["fusion_id"] == cand.candidate_id and p["rank"] == cand.rank and abs(p["score"] - cand.score) < 1e-9
+                same = (
+                    p["fusion_id"] == cand.candidate_id
+                    and p["rank"] == cand.rank
+                    and abs(p["score"] - cand.score) < 1e-9
+                    and p["position_uncertainty_m"] == cand.position_uncertainty_m
+                )
                 fresh = [observed[e] for e in members if e not in p["ev"]]
                 if same and not should_reopen(p["status"], p["status_changed_at"], fresh):
                     keys.append(key)

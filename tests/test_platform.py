@@ -73,6 +73,63 @@ def test_fusion_is_order_independent():
     assert a == b
 
 
+METRES_PER_DEG_LON_AT_50N = 71_700.0
+
+
+def east_of(lon, metres):
+    return lon + metres / METRES_PER_DEG_LON_AT_50N
+
+
+def test_single_sharp_member_keeps_its_own_uncertainty():
+    c = fuse([ev(30.0, 50.0, Sensor.S1, EvidenceKind.BACKSCATTER_CHANGE, 15, 0.6)])
+    assert c[0].position_uncertainty_m == 15.0
+
+
+def test_uncertainty_is_the_worst_locating_member_when_a_camera_joins_an_s1_zone():
+    s1 = ev(30.0, 50.0, Sensor.S1, EvidenceKind.BACKSCATTER_CHANGE, 15, 0.6)
+    camera = ev(east_of(30.0, 80), 50.0, Sensor.THERMAL_GROUND, EvidenceKind.THERMAL_ANOMALY, 150, 0.8)
+    c = fuse([s1, camera])
+    assert len(c) == 1 and c[0].centroid == (30.0, 50.0)
+    assert c[0].position_uncertainty_m == 150.0
+    assert [x.position_uncertainty_m for x in fuse([camera, s1])] == [c[0].position_uncertainty_m]
+
+
+def test_uncertainty_does_not_grow_with_the_spread_of_an_extended_event():
+    chain = [ev(east_of(30.0, 20 * k), 50.0) for k in range(100)]
+    c = fuse(chain)
+    assert len(c) == 1
+    assert c[0].position_uncertainty_m == max(e.position_uncertainty_m for e in chain)
+
+
+def test_polygon_member_reports_its_own_uncertainty_not_its_extent():
+    west, east = east_of(30.0, -50), east_of(30.0, 50)
+    ring = [[west, 50.0], [east, 50.0], [east, 50.0001], [west, 50.0001], [west, 50.0]]
+    zone = Evidence(
+        kind=EvidenceKind.BACKSCATTER_CHANGE,
+        sensor=Sensor.S1,
+        observed_at=T,
+        geometry={"type": "Polygon", "coordinates": [ring]},
+        centroid=(30.0, 50.00005),
+        position_uncertainty_m=15,
+        confidence=0.6,
+        magnitude=4.0,
+        magnitude_unit="z",
+    )
+    assert fuse([zone])[0].position_uncertainty_m == 15.0
+
+
+def test_coarse_s3_support_neither_shrinks_nor_inflates_the_radius():
+    s1 = ev(30.0, 50.0, Sensor.S1, EvidenceKind.BACKSCATTER_CHANGE, 15, 0.6)
+    camera = ev(east_of(30.0, 80), 50.0, Sensor.THERMAL_GROUND, EvidenceKind.THERMAL_ANOMALY, 150, 0.8)
+    s3 = ev(east_of(30.0, 300), 50.0, Sensor.S3, EvidenceKind.FRP_HOTSPOT, unc=800, conf=0.8)
+    assert fuse([s1, s3])[0].position_uncertainty_m == 15.0
+    with_camera = fuse([s1, camera])[0].position_uncertainty_m
+    c = fuse([s1, camera, s3])
+    assert len(c) == 1 and "sentinel-3" in c[0].sensors
+    assert c[0].position_uncertainty_m == with_camera
+    assert fuse([s3])[0].position_uncertainty_m == 800.0
+
+
 def test_config_rejects_unknown_keys_and_parses_center(tmp_path):
     p = tmp_path / "c.toml"
     p.write_text('name="x"\n[aoi]\ncenter=[50.0,30.0]\nradius_m=1000\n[event]\ntime="2026-09-09T06:00:00"\n[s1]\nmethod="pwtt"\n')

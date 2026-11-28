@@ -10,11 +10,19 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from http import HTTPStatus
 from pathlib import Path
 
 from .store import Outbox
 
 log = logging.getLogger(__name__)
+
+
+class GroundHTTPError(RuntimeError):
+    def __init__(self, status: int):
+        self.status = status
+        reason = HTTPStatus(status).phrase if status in HTTPStatus._value2member_map_ else "request rejected"
+        super().__init__(f"HTTP {status}: {reason}")
 
 
 @dataclass(frozen=True)
@@ -44,7 +52,8 @@ class GroundLink:
             with urllib.request.urlopen(req, timeout=self.timeout_s) as r:
                 return json.loads(r.read() or b"{}")
         except urllib.error.HTTPError as e:
-            raise RuntimeError(f"HTTP {e.code}: {e.read()[:200]!r}") from e
+            e.close()
+            raise GroundHTTPError(e.code) from e
 
 
 def backoff_delay(failures: int, interval_s: float, max_backoff_s: float) -> float:
@@ -67,18 +76,18 @@ class Syncer(threading.Thread):
         self.outbox, self.server, self.device_id, self.token = outbox, (server or "").rstrip("/"), device_id, token
         self.interval_s, self.batch, self.max_backoff_s, self.timeout_s = interval_s, batch, max_backoff_s, timeout_s
         self.link = GroundLink(self.server, device_id, token, timeout_s)
-        self._stop = threading.Event()
+        self._stopping = threading.Event()
         self._failures = 0
         self.state = {"online": None, "last_ok": None, "last_error": None, "offline_since": None, "sent": 0}
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stopping.set()
 
     def run(self) -> None:
         if not self.server:
             log.info("no server configured: store-only mode")
             return
-        while not self._stop.is_set():
+        while not self._stopping.is_set():
             delay = self.interval_s
             try:
                 sent = self.flush_once()
@@ -91,7 +100,7 @@ class Syncer(threading.Thread):
                     self.state["offline_since"] = datetime.now(UTC).isoformat()
                 self.state.update(online=False, last_error=f"{type(exc).__name__}: {exc}"[:300])
                 log.warning("sync failed (%s), retry in %.1fs", exc, delay)
-            self._stop.wait(delay)
+            self._stopping.wait(delay)
 
     def flush_once(self) -> int:
         rows = self.outbox.pending(self.batch)
@@ -104,15 +113,36 @@ class Syncer(threading.Thread):
             if crop and Path(crop).is_file() and Path(crop).stat().st_size <= 64_000:
                 item["crop_jpeg_b64"] = base64.b64encode(Path(crop).read_bytes()).decode()
             items.append(item)
+        sent = self._send_items(items)
+        self._ok()
+        return sent
+
+    def _send_items(self, items: list[dict]) -> int:
+        ids = {item["evidence_id"] for item in items}
         body = json.dumps({"device_id": self.device_id, "items": items}).encode()
         try:
             reply = self.link.post("/api/v1/evidence:batch", body)
+        except GroundHTTPError as exc:
+            if exc.status not in (400, 409, 413, 415, 422):
+                self.outbox.mark_failed(list(ids), str(exc))
+                raise
+            if len(items) == 1:
+                self.outbox.mark_dead_letter(list(ids), f"{exc}; individual item rejected by ground")
+                return 0
+            middle = len(items) // 2
+            return self._send_items(items[:middle]) + self._send_items(items[middle:])
         except Exception as exc:
-            self.outbox.mark_failed([r[0] for r in rows], str(exc))
+            self.outbox.mark_failed(list(ids), str(exc))
             raise
-        accepted = [i for i in reply.get("accepted", []) if i in {r[0] for r in rows}]
+        rejected = {
+            item["evidence_id"]: str(item.get("reason") or "ground rejected evidence")[:500]
+            for item in reply.get("rejected", [])
+            if isinstance(item, dict) and item.get("evidence_id") in ids
+        }
+        for eid, reason in rejected.items():
+            self.outbox.mark_dead_letter([eid], reason)
+        accepted = list(ids.intersection(reply.get("accepted", [])) - rejected.keys())
         self.outbox.mark_synced(accepted)
-        self._ok()
         self.state["sent"] += len(accepted)
         return len(accepted)
 

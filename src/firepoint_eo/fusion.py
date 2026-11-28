@@ -20,6 +20,7 @@ class FusionParams:
     site_radius_m: float = 2000.0
     site_gain: float = 1.5
     sharp_max_m: float = 100.0
+    locate_max_m: float = 500.0
 
 
 class _UF:
@@ -91,10 +92,12 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
             per_sensor[str(e.sensor)] = max(per_sensor.get(str(e.sensor), 0.0), e.confidence)
         conf = 1.0 - math.prod(1.0 - c for c in per_sensor.values())
 
-        sharp = min(ev, key=lambda e: e.position_uncertainty_m)
-        loc_members = [geoms[i] for i in members if evidence[i].position_uncertainty_m <= max(params.sharp_max_m, sharp.position_uncertainty_m)]
-        loc = unary_union(loc_members)
+        best_m = min(e.position_uncertainty_m for e in ev)
+        anchors = [geoms[i] for i in members if evidence[i].position_uncertainty_m <= max(params.sharp_max_m, best_m)]
+        loc = unary_union(anchors)
         c = loc.centroid
+        locating = [i for i in members if evidence[i].position_uncertainty_m <= max(params.locate_max_m, best_m)]
+        radius_m = max(evidence[i].position_uncertainty_m for i in locating)
         rationale = [f"{s}: max confidence {v:.2f}" for s, v in sorted(per_sensor.items())]
 
         site_info, boost = None, 0.0
@@ -119,7 +122,7 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
                 candidate_id=stable_id(*sorted(e.evidence_id for e in ev)),
                 centroid=(round(lon, 6), round(lat, 6)),
                 geometry=mapping(reproject(loc, epsg, 4326)),
-                position_uncertainty_m=round(sharp.position_uncertainty_m, 1),
+                position_uncertainty_m=round(radius_m, 1),
                 score=raw,
                 confidence=round(conf, 3),
                 rank=0,

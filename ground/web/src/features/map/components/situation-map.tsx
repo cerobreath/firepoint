@@ -10,10 +10,12 @@ import { paths } from "@/config/paths"
 import { useAppTheme } from "@/hooks/use-app-theme"
 import { useShouldReduceMotion } from "@/hooks/use-should-reduce-motion"
 import { useDevices } from "@/lib/api/devices/get-devices"
+import { useSites } from "@/lib/api/sites/get-sites"
 import { storeMapViewport } from "@/lib/map-viewport"
 import { DURATION } from "@/lib/motion"
 import type { Candidate, Surface } from "@/types/api"
 import type { CoordinateFormat } from "@/utils/coordinates"
+import { accessStateOf } from "@/utils/passability"
 
 import { useNewDetectionPulse } from "../hooks/use-new-detection-pulse"
 import {
@@ -25,8 +27,9 @@ import {
 import {
   BASEMAP_ATTRIBUTION,
   type Basemap,
-  baseLayer,
-  basemapSource,
+  basemapLayerVisibility,
+  basemapSprite,
+  createBasemapErrorReporter,
   dimColor,
   HEAT_PAINT,
   heatLayerId,
@@ -38,6 +41,7 @@ import {
 } from "../utils/map-style"
 import { MarkerHosts } from "../utils/marker-hosts"
 import { mergeMarkers, type ProjectedMarker } from "../utils/marker-merge"
+import { registerPmtilesProtocol } from "../utils/pmtiles-protocol"
 import { scaleBarFor } from "../utils/scale-bar"
 
 import { MapLayerControl } from "./map-layer-control"
@@ -47,6 +51,7 @@ import { MapStatusBar } from "./map-status-bar"
 import { MapZoomRail } from "./map-zoom-rail"
 
 maplibregl.setWorkerUrl(workerUrl)
+registerPmtilesProtocol(maplibregl.addProtocol)
 
 const INITIAL_CENTER: [number, number] = [30.6, 50.3]
 const INITIAL_ZOOM = 8.7
@@ -100,6 +105,34 @@ const groundNodeElement = (
     event.stopPropagation()
     onOpen()
   })
+  return element
+}
+
+const SITE_GLYPH =
+  '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><rect x="2.5" y="2.5" width="11" height="11" fill="#12110D" stroke="#12110D" stroke-width="4"/><rect x="2.5" y="2.5" width="11" height="11" fill="none" stroke="#E6DCC3" stroke-width="1.5"/><path d="M8 5v6M5 8h6" stroke="#E6DCC3" stroke-width="1.5"/></svg>'
+
+const SITE_KIND_NAME: Record<string, string> = {
+  aid_delivery: "aid delivery",
+  emergency: "emergency response",
+  health: "health",
+}
+
+const siteElement = (name: string, kind: string) => {
+  const element = document.createElement("div")
+  element.setAttribute("role", "img")
+  element.setAttribute(
+    "aria-label",
+    `Designated ${SITE_KIND_NAME[kind] ?? kind.replace(/_/g, " ")} site ${name}`
+  )
+  element.dataset.site = name
+  element.style.cssText =
+    "display:flex;align-items:center;gap:4px;pointer-events:none;z-index:0"
+  element.innerHTML = SITE_GLYPH
+  const plate = document.createElement("span")
+  plate.textContent = name
+  plate.style.cssText =
+    "font:12px/14px B612,sans-serif;color:#ECE6D6;background:rgba(18,17,13,.6);padding:1px 4px;border-radius:2px;white-space:nowrap"
+  element.appendChild(plate)
   return element
 }
 
@@ -165,6 +198,7 @@ export function SituationMap({
   const easedKey = useRef<string | null>(null)
   const [ownPosition, setOwnPosition] = useState<OwnPosition | null>(null)
   const devices = useDevices()
+  const sites = useSites()
   const navigate = useNavigate()
   const [locating, setLocating] = useState(false)
   const [cursor, setCursor] = useState<Position | null>(null)
@@ -179,7 +213,7 @@ export function SituationMap({
     if (!container.current) return
     const instance = new maplibregl.Map({
       container: container.current,
-      style: initialStyle("satellite"),
+      style: initialStyle("satellite", window.location.origin),
       center: INITIAL_CENTER,
       zoom: INITIAL_ZOOM,
       attributionControl: false,
@@ -258,6 +292,7 @@ export function SituationMap({
       syncView()
       settle()
     })
+    instance.on("error", createBasemapErrorReporter())
     instance.on("move", syncView)
     instance.on("resize", syncView)
     instance.on("resize", settle)
@@ -327,10 +362,9 @@ export function SituationMap({
   useEffect(() => {
     if (!map || shownBasemap.current === basemap) return
     shownBasemap.current = basemap
-    map.removeLayer(LAYER.base)
-    map.removeSource(SOURCE.base)
-    map.addSource(SOURCE.base, basemapSource(basemap))
-    map.addLayer(baseLayer(), LAYER.dim)
+    map.setSprite(basemapSprite(basemap, window.location.origin))
+    for (const { id, visibility } of basemapLayerVisibility(basemap))
+      map.setLayoutProperty(id, "visibility", visibility)
   }, [map, basemap])
 
   useEffect(() => {
@@ -371,6 +405,7 @@ export function SituationMap({
         rank: candidate.properties.rank,
         score: candidate.properties.score,
         status: candidate.properties.status,
+        access: accessStateOf(candidate.properties),
         x: point.x,
         y: point.y,
       }
@@ -460,6 +495,20 @@ export function SituationMap({
     )
     return () => markers.forEach((marker) => marker.remove())
   }, [map, groundNodes, navigate])
+
+  useEffect(() => {
+    if (!map) return
+    const markers = (sites.data?.features ?? []).map((site) =>
+      new maplibregl.Marker({
+        element: siteElement(site.properties.name, site.properties.kind),
+        anchor: "left",
+        offset: [-8, 0],
+      })
+        .setLngLat(site.geometry.coordinates)
+        .addTo(map)
+    )
+    return () => markers.forEach((marker) => marker.remove())
+  }, [map, sites.data])
 
   const showMyLocation = () => {
     if (!("geolocation" in navigator)) {

@@ -8,7 +8,7 @@ dependencies = []
 [project.optional-dependencies]
 desktop = ["numpy>=2.0", "opencv-python-headless>=4.10"]
 mavlink = ["pymavlink>=2.4.41"]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["pytest>=8", "ruff>=0.6", "shapely>=2.0"]
 
 [project.scripts]
 firepoint-edge = "firepoint_edge.cli:main"

@@ -97,6 +97,10 @@ class Tracker:
         self._ended: list[Track] = []
         self._ids = itertools.count(1)
 
+    def reset(self) -> None:
+        self.tracks.clear()
+        self._ended.clear()
+
     def update(self, blobs: list[Blob], t: float) -> tuple[list[Track], list[Track]]:
         pairs = sorted(
             ((iou(tr.bbox, b.bbox), tid, j) for tid, tr in self.tracks.items() for j, b in enumerate(blobs) if self._similar_size(tr, b)),

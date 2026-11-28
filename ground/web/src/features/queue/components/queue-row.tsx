@@ -16,7 +16,7 @@ import {
 } from "../utils/queue-entries"
 import { selectionTransition } from "../utils/queue-motion"
 
-import { SensorGlyphs } from "./sensor-glyphs"
+import { AccessTag, SensorGlyphs } from "./sensor-glyphs"
 
 function SelectionBrackets() {
   return (
@@ -116,6 +116,7 @@ export function QueueRow({
         <span className="w-5 shrink-0" />
         <span className="flex min-w-0 flex-1 items-center gap-1 text-[13px] leading-[15px] text-text-2">
           <SensorGlyphs sensors={summary.sensors} />
+          {summary.access && <AccessTag state={summary.access} />}
           <span className="truncate">{metaText(summary, now, grouped)}</span>
         </span>
         <span className="w-16 shrink-0 text-right text-[13px] leading-[15px] text-text-2 tabular-nums">

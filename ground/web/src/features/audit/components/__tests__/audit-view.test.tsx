@@ -16,7 +16,7 @@ import {
   waitFor,
   within,
 } from "@/testing/test-utils"
-import type { AuditEntry } from "@/types/api"
+import type { ReviewAuditEntry } from "@/types/api"
 
 const requestedReviewUrls: URL[] = []
 const recordReviewRequest = ({ request }: { request: Request }) => {
@@ -51,7 +51,7 @@ const bodyRows = async (count?: number) => {
 const searchOf = (router: { state: { location: { search: string } } }) =>
   new URLSearchParams(router.state.location.search)
 
-const appendReview = (over: Partial<AuditEntry> = {}) => {
+const appendReview = (over: Partial<ReviewAuditEntry> = {}) => {
   const last = db.audit[db.audit.length - 1]
   const entry = createAuditEntry({
     seq: last.seq + 1,

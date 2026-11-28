@@ -68,6 +68,9 @@ export function createMaplibreMock() {
     project([lng, lat]: [number, number]) {
       return { x: (lng - 29.8) * 600, y: (50.7 - lat) * 900 }
     }
+    setSprite(...args: unknown[]) {
+      mapCalls.push({ method: "setSprite", args })
+    }
     setPaintProperty(...args: unknown[]) {
       mapCalls.push({ method: "setPaintProperty", args })
     }
@@ -121,6 +124,7 @@ export function createMaplibreMock() {
   }
   return {
     setWorkerUrl: () => {},
+    addProtocol: () => {},
     Map: FakeMap,
     NavigationControl: Noop,
     ScaleControl: Noop,

@@ -1,6 +1,7 @@
 import { Alert } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
-import type { CandidateDetailProperties } from "@/types/api"
+import { type CandidateDetailProperties, UNASSESSED } from "@/types/api"
+import { ACCESS_STATE_NAME } from "@/utils/passability"
 
 import { kindLabel } from "../utils/evidence-format"
 import { actorName, latestReview, STATUS_TEXT } from "../utils/review-status"
@@ -22,7 +23,7 @@ const SENSOR_PREFIX: Record<string, string> = {
 export function describeChanges(
   seen: CandidateDetailProperties,
   current: CandidateDetailProperties
-): { newEvidence: Change[]; status: Change | null } {
+): { newEvidence: Change[]; status: Change | null; access: Change | null } {
   const seenIds = new Set(seen.evidence.map((e) => e.evidence_id))
   const newEvidence = current.evidence
     .filter((e) => !seenIds.has(e.evidence_id))
@@ -41,7 +42,18 @@ export function describeChanges(
           at: last.at,
         }
       : null
-  return { newEvidence, status }
+  const lastAccess = current.passability_history?.at(-1)
+  const accessChanged =
+    (current.passability ?? null) !== (seen.passability ?? null)
+  const access =
+    accessChanged && lastAccess
+      ? {
+          id: `${lastAccess.at}-access-${lastAccess.to_status}`,
+          text: `Access marked ${ACCESS_STATE_NAME[current.passability ?? UNASSESSED].toLowerCase()} by ${actorName(lastAccess.actor)}`,
+          at: lastAccess.at,
+        }
+      : null
+  return { newEvidence, status, access }
 }
 
 type ConflictAlertProps = {
@@ -66,8 +78,10 @@ export function ConflictAlert({
   current,
   onReviewAgain,
 }: ConflictAlertProps) {
-  const { newEvidence, status } = describeChanges(seen, current)
-  const changes = status ? [...newEvidence, status] : newEvidence
+  const { newEvidence, status, access } = describeChanges(seen, current)
+  const changes = [...newEvidence, status, access].filter(
+    (change): change is Change => change !== null
+  )
   return (
     <Alert className="relative flex flex-col gap-3 rounded-[2px] border-hairline bg-transparent py-3 pr-3 pl-8 text-text-1">
       <span aria-hidden className="absolute inset-y-0 left-0 w-px bg-stale" />

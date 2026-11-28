@@ -36,16 +36,23 @@ and DDE sharpens edges (intel `f272add2`). Pixel values are not temperatures. Th
 5. Camera ego-motion: phase correlation, accepted only if the shift explains most tiles of the frame
    (a large moving person is not a camera move); alerts pause and the background model resets. Once the
    camera has been still for 2 s, a net displacement up to 32 px (a shake or a bump) keeps tracks, alert
-   cooldown regions and the record of where people stood, shifted by that displacement, so nothing
-   re-alerts. A larger move is a new view: all of them are reset and objects in view alert again.
+   cooldown regions and the record of where people stood. Tracks follow detections throughout the pause,
+   with the camera displacement removed from their histories, so people who keep walking retain their
+   identities. Decisions stay paused. A larger move is a new view: image state resets and objects in view
+   alert again. A resolution change also resets the detector, tracks and image state; ground dedupe survives.
 6. Tracker: IoU with a size gate (no identity switch onto a smaller imprint), N-of-M confirmation,
    re-identification within 3 s gated on similar size and peak contrast (a new object appearing where a
    track ended gets its own track), 60 s alert cooldown per image region, operator ignore zones. The
    cooldown counts an alert of the other kind (static after moving, or the reverse) as a repeat only when
    its contrast is within 1.1x of the alerted one (the same person standing still or walking off); a
-   fire started near where an intruder was alerted is hotter than the person and alerts. A static alert
+   fire started near where an intruder was alerted is hotter than the person and alerts. Moving-after-moving
+   repeats must also share the track identity; a different intruder nearby gets its own alert. A static alert
    near an alerted hotspot is a repeat unless its track was born by merging with that hotspot's track
-   (a fire joining it); a fire small enough to be absorbed into the hotspot's own track is not yet caught.
+   (a fire joining it). An already-alerted static track is checked for growth: bbox area at least 1.5x or
+   per-frame peak contrast at least 1.25x its alert baseline, sustained for `verify_s` (3 s), triggers one
+   further verification and can alert once more. Mean contrast must remain at least 0.6x the baseline to
+   exclude segmentation bloating into background. The ratios are configurable as `static_growth_ratio`
+   and `static_contrast_rise_ratio`; the existing detector thresholds are unchanged.
    Merges and splits: when a track loses its blob because it merged with a nearby warm object or split
    off from it, the new track born there inherits the "already alerted mover" identity (a split passes
    one per fragment, largest first; a merge carries all). A moving fragment that carries it is not
@@ -150,7 +157,11 @@ Use `[]` truth for a verified negative clip. Tests are synthetic; real-site rate
 - Code: `/opt/firepoint`; config: `/etc/firepoint-edge/edge.toml` (template `deploy/edge.example.toml`);
   secrets: `/etc/firepoint-edge/secrets.env` (`FIREPOINT_EDGE_TOKEN=…`, mode 600); state: `/var/lib/firepoint-edge`.
 - systemd unit `firepoint-edge`: dedicated `firepoint` system user, `ProtectSystem=strict`, `NoNewPrivileges`,
-  `PrivateDevices` (it reads MediaMTX over RTSP, not the device), memory and CPU caps, `Restart=always`.
+  `PrivateDevices=true`, memory and CPU caps, `Restart=always`. This unit is **RTSP-only**: MediaMTX owns
+  `/dev/video*` or `/dev/thermal`; the node has no camera-device access. `ExecStartPre` rejects direct-device,
+  numeric-camera and file sources with an actionable error. Drone telemetry must use network MAVLink or a
+  pose replay, with `mavlink-router` owning any serial device. The CLI supports direct cameras when run
+  outside this unit by an account with access to that camera. Keep the unit's device sandbox enabled.
 - Dependencies come from apt (`python3-opencv`, `python3-numpy`): prebuilt for aarch64 with FFmpeg.
 
 ## Position (R6)
@@ -168,7 +179,7 @@ locator instead of a 150 m blob.
 
 ```
 FC (ArduPilot/PX4) --MAVLink--> mavlink-router --UDP 14550--> MavlinkPoseSource --> PoseBuffer (interpolated)
-camera --RTSP--> detector --> track peak (t_mono - frame_latency) --> Geolocator --> Evidence(Polygon, r95)
+camera --RTSP--> detector --> decision frame (t_mono - frame_latency) --> Geolocator --> Evidence(Polygon, r95)
 ```
 
 - Pose: `ATTITUDE` + `GLOBAL_POSITION_INT` (+ `GPS_RAW_INT` for fix and `h_acc`, + `GIMBAL_DEVICE_ATTITUDE_STATUS` /
@@ -182,7 +193,8 @@ camera --RTSP--> detector --> track peak (t_mono - frame_latency) --> Geolocator
   time-skew sigmas (`sigma_*`), reported as `uncertainty_m` plus the error ellipse in `attrs.geo`.
 - Never dropped, always labelled (`attrs.position_source`): `drone-projected` -> `drone-position` (ray misses
   ground) -> `drone-last-pose` (telemetry gap) -> `launch-site`.
-- Repeats: alerted ground spots are remembered for `alert_cooldown_s` across camera moves (`ground_dedup_m`).
+- Repeats: alerted ground spots are remembered for `alert_cooldown_s` across camera moves (`ground_dedup_m`),
+  using the same kind, contrast, identity and growth rules as image-region cooldowns.
 - Flight log: `data_dir/poses/*.jsonl` at 10 Hz (audit + replay). Bench demo without a vehicle:
   `firepoint-edge replay clip.mp4 --config drone.toml --pose flight.jsonl [--pose-offset s]`.
 
@@ -194,7 +206,13 @@ lens distortion ignored; the detector still pauses alerts while the image moves,
 slow survey, which is how an operator inspects a candidate anyway. The wire sensor stays `thermal-ground` for
 contract compatibility; `attrs.platform = "drone"` tells them apart.
 
-## Local endpoints (`:8090`, LAN, no internet needed)
+## Local endpoints (`127.0.0.1:8090` by default, no internet needed)
+
+`http_bind` defaults to `"127.0.0.1"`; set it to the Pi's LAN address (or `"0.0.0.0"` for all IPv4 interfaces)
+in `edge.toml` to reach preview and status from the LAN. Cross-origin access is disabled by default.
+Set `http_allowed_origin = "https://ground.example.test"` to allow exactly that browser origin, including
+its port if non-default. Wildcards, credentials and URL paths are rejected. CORS applies to the JPEG/MJPEG
+previews as well as JSON endpoints. All local endpoints are read-only; state-changing HTTP methods are rejected.
 
 | Path | What |
 |---|---|
@@ -207,8 +225,21 @@ contract compatibility; `attrs.platform = "drone"` tells them apart.
 ## Sync protocol (server side: dashboard backend)
 
 `POST {server}/api/v1/evidence:batch` with `{"device_id", "items": [Evidence + optional crop_jpeg_b64]}` →
-`200 {"accepted": [evidence_id, ...]}`. The server upserts on `evidence_id`, so retries and replays are safe.
+`200 {"accepted": [evidence_id, ...], "rejected": [{"evidence_id": "...", "reason": "..."}]}` (`rejected` is optional).
+The server upserts on `evidence_id`, so retries and replays are safe. Explicit per-item rejections become local
+dead letters even when their IDs also appear in `accepted` (the ground's quarantine acknowledgement).
 Without a server the node runs store-only and keeps everything for later.
+
+An HTTP 400, 409, 413, 415 or 422 rejection causes the syncer to bisect the batch. Valid sub-batches are
+acknowledged immediately; individually rejected items remain in SQLite with `dead_letter_at` and an HTTP-status
+reason in `last_error`, and no longer block pending items. Auth, routing, rate-limit, timeout and server failures
+remain retryable. Partial acknowledgements sync only the named IDs. Duplicate inserts preserve the original
+payload and delivery state. `/api/v1/evidence` exposes `_dead_letter_at` and `_last_error`, status includes
+`queue.dead_letter`, and metrics includes `firepoint_edge_queue_dead_letter`. Dead letters require operator
+investigation; the local HTTP service has no requeue or delete endpoint.
+
+Evidence `bbox_xywh`, the boxed image, `observed_at` and drone projection refer to the decision frame. The
+historical peak-contrast box is retained separately as `peak_bbox_xywh`; absent tracks wait until seen again.
 
 ## Heartbeat
 
@@ -250,8 +281,25 @@ Metrics: `firepoint_edge_live_requested_fps`, `firepoint_edge_live_frames_sent_t
 ## Development
 
 ```sh
-PYTHONPATH=firepoint/src:firepoint/edge/src firepoint/.venv/bin/python -m firepoint_edge.cli replay clip.mp4 --out annotated.mp4
-cd firepoint/edge && ../.venv/bin/pytest -q && ../.venv/bin/ruff check src tests
+cd firepoint/edge
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[desktop,dev]'
+.venv/bin/python -m pytest -q
+.venv/bin/ruff check src tests
+PYTHONPATH=../src .venv/bin/python -m firepoint_edge.cli replay clip.mp4 --out annotated.mp4
 ```
 
-The replay command is also how the fallback demo video is produced (R7).
+The replay command runs offline as fast as possible, samples fractional source/target FPS ratios without time
+compression, and produces the fallback demo video (R7). `run` with a file source plays at its native FPS while
+processing at `target_fps`; `loop_file = true` repeats it at the same rate. An unreadable looping file backs off.
+
+Compare the existing synthetic node scenes before and after a change (retain a copy of the old `src/` first):
+
+```sh
+.venv/bin/python tests/compare_scenes.py record /tmp/edge-before.json --source /path/to/old/src
+.venv/bin/python tests/compare_scenes.py record /tmp/edge-after.json
+.venv/bin/python tests/compare_scenes.py compare /tmp/edge-before.json /tmp/edge-after.json
+```
+
+This compares every node scene in `tests/test_edge.py`, reporting changed scenes and changes to decisions
+separately from corrected box positions. It does not substitute for replaying the recorded Pi clips.
