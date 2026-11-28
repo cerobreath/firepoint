@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import signal
 import threading
 import time
@@ -17,6 +18,8 @@ from firepoint_eo.contract import Evidence, EvidenceKind, Sensor
 from . import __version__
 from .config import EdgeConfig
 from .detector import ThermalDetector
+from .locate import Locator, Placement
+from .pose import MavlinkPoseSource, PoseBuffer, PoseLog, load_pose_log
 from .store import Outbox
 from .sync import Syncer
 from .tracker import Track, Tracker
@@ -72,15 +75,25 @@ def velocity_corr(a: Track, b: Track, window_s: float = 3.0) -> float:
     return float(best)
 
 
-def make_evidence(tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_utc: datetime, crop_path: str | None, verified: str = "") -> Evidence:
+def _ground_distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat0 = math.radians((a[1] + b[1]) / 2)
+    dn = math.radians(b[1] - a[1]) * 6_371_000.0
+    de = math.radians(b[0] - a[0]) * 6_371_000.0 * math.cos(lat0)
+    return math.hypot(dn, de)
+
+
+def make_evidence(
+    tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_utc: datetime, crop_path: str | None, verified: str = "", placement: Placement | None = None
+) -> Evidence:
     s = cfg.site
+    pl = placement or Placement({"type": "Point", "coordinates": [s.lon, s.lat]}, (s.lon, s.lat), s.uncertainty_m, s.source, False, {})
     return Evidence(
         kind=EvidenceKind.THERMAL_ANOMALY,
         sensor=Sensor.THERMAL_GROUND,
         observed_at=t_utc.isoformat(),
-        geometry={"type": "Point", "coordinates": [s.lon, s.lat]},
-        centroid=(s.lon, s.lat),
-        position_uncertainty_m=s.uncertainty_m,
+        geometry=pl.geometry,
+        centroid=pl.centroid,
+        position_uncertainty_m=pl.uncertainty_m,
         confidence=confidence(tr),
         magnitude=round(tr.peak_z, 2),
         magnitude_unit="z",
@@ -93,7 +106,9 @@ def make_evidence(tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_ut
             "frame_wh": [frame_shape[1], frame_shape[0]],
             "hits": tr.hits,
             "duration_s": round(tr.duration_s, 2),
-            "position_source": s.source,
+            "position_source": pl.source,
+            "platform": cfg.platform.kind,
+            "geo": pl.attrs,
             "site_name": s.name,
             "heading_deg": s.heading_deg,
             "relative_only": True,
@@ -185,11 +200,35 @@ class EdgeNode:
         self.pending: dict[int, Track] = {}
         self.settle_until = 0.0
         self.camera_moves = 0
+        drone = cfg.platform.kind == "drone"
+        self.poses = PoseBuffer(max_gap_s=cfg.platform.max_pose_gap_s) if drone else None
+        self.locator = Locator(cfg, self.poses)
+        self.pose_src: MavlinkPoseSource | None = None
+        self.pose_log: PoseLog | None = None
+        self.ground_alerts: list[list] = []
+        self.suppressed_ground = 0
+
+    def start_pose_source(self, t0_mono: float | None = None) -> None:
+        pl = self.cfg.platform
+        if self.poses is None:
+            return
+        if pl.replay_pose:
+            poses = load_pose_log(Path(pl.replay_pose), time.monotonic() if t0_mono is None else t0_mono)
+            self.poses.horizon_s = math.inf
+            for p in poses:
+                self.poses.push(p)
+            log.info("pose replay: %d poses from %s", len(poses), pl.replay_pose)
+            return
+        if pl.pose_log:
+            self.pose_log = PoseLog(self.cfg.data_dir / "poses" / f"{datetime.now(UTC):%Y%m%dT%H%M%SZ}.jsonl")
+        self.pose_src = MavlinkPoseSource(pl.mavlink, self.poses, use_gimbal=pl.gimbal == "mavlink", pose_log=self.pose_log)
+        self.pose_src.start()
 
     def run(self) -> None:
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: self.stop.set())
         self.syncer.start()
+        self.start_pose_source()
         http = ThreadingHTTPServer((self.cfg.http_bind, self.cfg.http_port), self._handler())
         threading.Thread(target=http.serve_forever, daemon=True, name="http").start()
         log.info("edge node %s up: source=%s http=:%d server=%s", self.cfg.device_id, self.cfg.source, self.cfg.http_port, self.cfg.server)
@@ -213,6 +252,10 @@ class EdgeNode:
                     self.fps = (len(fps_win) - 1) / (fps_win[-1] - fps_win[0])
         finally:
             self.syncer.stop()
+            if self.pose_src is not None:
+                self.pose_src.stop_evt.set()
+            if self.pose_log is not None:
+                self.pose_log.close()
             http.shutdown()
             self.outbox.close()
             log.info("edge node stopped: frames=%d processed=%d confirmed=%d", self.frames, self.processed, self.confirmed)
@@ -313,13 +356,27 @@ class EdgeNode:
             self.suppressed += 1
             return []
         self.regions.append([tr.bbox, t_mono])
+        placement = self.locator.place(tr.peak_bbox, (gray.shape[1], gray.shape[0]), tr.peak_t)
+        if placement.precise and self._ground_repeat(placement, t_mono):
+            self.suppressed_ground += 1
+            return []
         crop_path = self._save_crop(gray, tr)
-        ev = make_evidence(tr, self.cfg, gray.shape, t_utc, crop_path, verified)
+        ev = make_evidence(tr, self.cfg, gray.shape, t_utc, crop_path, verified, placement)
         if not self.outbox.put(ev.to_dict(), crop_path):
             return []
         self.confirmed += 1
         log.info("ALERT track=%d label=%s %s z=%.1f conf=%.2f id=%s", tr.track_id, tr.label, verified, tr.peak_z, ev.confidence, ev.evidence_id)
         return [ev]
+
+    def _ground_repeat(self, p: Placement, t_mono: float) -> bool:
+        cool = self.cfg.alert_cooldown_s
+        self.ground_alerts = [g for g in self.ground_alerts if t_mono - g[2] <= cool]
+        for g in self.ground_alerts:
+            if _ground_distance_m(g[0], p.centroid) <= max(self.cfg.platform.ground_dedup_m, g[1], p.uncertainty_m):
+                g[2] = t_mono
+                return True
+        self.ground_alerts.append([p.centroid, p.uncertainty_m, t_mono])
+        return False
 
     def _save_crop(self, gray: np.ndarray, tr: Track) -> str | None:
         x, y, w, h = tr.bbox
@@ -361,6 +418,11 @@ class EdgeNode:
             "link": self._link(),
             "sync": self.syncer.state,
             "site": {"lat": self.cfg.site.lat, "lon": self.cfg.site.lon, "uncertainty_m": self.cfg.site.uncertainty_m, "source": self.cfg.site.source},
+            "platform": self.cfg.platform.kind,
+            "placements": dict(self.locator.counts),
+            "suppressed_ground_repeats": self.suppressed_ground,
+            "pose": None if self.poses is None else self.poses.status(time.monotonic()),
+            "mavlink": None if self.pose_src is None else self.pose_src.status(),
         }
 
     def _handler(self):
@@ -425,5 +487,11 @@ class EdgeNode:
             f"firepoint_edge_queue_total {q['total']}",
             f"firepoint_edge_link_up {1 if s['link'] == 'up' else 0}",
             f"firepoint_edge_source_reconnects_total {s['source_reconnects']}",
+            f"firepoint_edge_suppressed_ground_repeats_total {s['suppressed_ground_repeats']}",
         ]
+        lines += [f'firepoint_edge_placements_total{{source="{k}"}} {v}' for k, v in s["placements"].items()]
+        if s["pose"] is not None:
+            age = s["pose"]["latest_age_s"]
+            lines.append(f"firepoint_edge_pose_age_seconds {age if age is not None else 'NaN'}")
+            lines.append(f"firepoint_edge_mavlink_connected {1 if (s['mavlink'] or {}).get('connected') else 0}")
         return "\n".join(lines) + "\n"

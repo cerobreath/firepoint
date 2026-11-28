@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import logging
 import sys
@@ -26,6 +27,9 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("--data-dir", type=Path, default=Path("data/firepoint/edge-replay"))
     rp.add_argument("--site", default="49.742,30.677", help="lat,lon used for evidence (fixed-site)")
     rp.add_argument("--fps", type=float, default=10.0)
+    rp.add_argument("--config", type=Path, help="edge.toml to take [platform]/[camera]/[detector]/[tracker]/[site] from")
+    rp.add_argument("--pose", type=Path, help="JSONL pose log aligned with the video (drone replay); needs a drone --config")
+    rp.add_argument("--pose-offset", type=float, default=0.0, help="video time (s) of the first pose in --pose")
     a = p.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if a.verbose else logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -33,18 +37,26 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "run":
             EdgeNode(load(a.config)).run()
             return 0
-        lat, lon = (float(x) for x in a.site.split(","))
-        cfg = EdgeConfig(
-            device_id="replay", source=str(a.video), site=SiteConfig(lat, lon, 150.0, "fixed-site", "replay"), data_dir=a.data_dir, target_fps=a.fps
-        )
-        return replay(cfg, a.out)
+        if a.config:
+            base = load(a.config)
+            platform = dataclasses.replace(base.platform, replay_pose=str(a.pose) if a.pose else base.platform.replay_pose, pose_log=False)
+            cfg = dataclasses.replace(base, device_id="replay", source=str(a.video), data_dir=a.data_dir, target_fps=a.fps, server=None, platform=platform)
+        else:
+            if a.pose:
+                raise ConfigError('--pose needs --config with [platform] kind = "drone" and [camera] hfov_deg')
+            lat, lon = (float(x) for x in a.site.split(","))
+            cfg = EdgeConfig(
+                device_id="replay", source=str(a.video), site=SiteConfig(lat, lon, 150.0, "fixed-site", "replay"), data_dir=a.data_dir, target_fps=a.fps
+            )
+        return replay(cfg, a.out, a.pose_offset)
     except ConfigError as e:
         logging.error("%s", e)
         return 2
 
 
-def replay(cfg: EdgeConfig, out: Path | None) -> int:
+def replay(cfg: EdgeConfig, out: Path | None, pose_offset_s: float = 0.0) -> int:
     node = EdgeNode(cfg)
+    node.start_pose_source(t0_mono=pose_offset_s)
     cap = cv2.VideoCapture(cfg.source)
     src_fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     step = max(1, round(src_fps / cfg.target_fps))
@@ -85,11 +97,15 @@ def replay(cfg: EdgeConfig, out: Path | None) -> int:
                 "z": e.magnitude,
                 "conf": e.confidence,
                 "bbox": e.attrs["bbox_xywh"],
+                "position": [round(e.centroid[1], 6), round(e.centroid[0], 6)],
+                "uncertainty_m": e.position_uncertainty_m,
+                "position_source": e.attrs["position_source"],
                 "t": e.observed_at[11:19],
             }
             for e in alerts
         ],
         "outbox": node.outbox.counts(),
+        "placements": node.locator.counts,
     }
     node.outbox.close()
     print(json.dumps(summary, indent=1))

@@ -69,6 +69,41 @@ There is no GNSS receiver on the bench rig, so `[site]` holds an **entered** pos
 and an uncertainty radius covering the camera's viewing range. Every evidence item carries `position_source`.
 With a Galileo receiver the same fields take `source = "gnss"` (or `"galileo-osnma"` when authenticated).
 
+## On a drone: pixel -> ground (`[platform] kind = "drone"`)
+
+A fixed `[site]` is wrong as soon as the camera flies. With `kind = "drone"` every alert is projected onto the
+ground from the vehicle pose at the **exposure** time, and the evidence becomes a footprint polygon with a
+propagated 95 % radius (typically 5-15 m at 50-100 m AGL), so fusion treats the thermal camera as a sharp
+locator instead of a 150 m blob.
+
+```
+FC (ArduPilot/PX4) --MAVLink--> mavlink-router --UDP 14550--> MavlinkPoseSource --> PoseBuffer (interpolated)
+camera --RTSP--> detector --> track peak (t_mono - frame_latency) --> Geolocator --> Evidence(Polygon, r95)
+```
+
+- Pose: `ATTITUDE` + `GLOBAL_POSITION_INT` (+ `GPS_RAW_INT` for fix and `h_acc`, + `GIMBAL_DEVICE_ATTITUDE_STATUS` /
+  `MOUNT_ORIENTATION` with `gimbal = "mavlink"`). Rates are requested with `MAV_CMD_SET_MESSAGE_INTERVAL`.
+  No 3-D fix = no pose.
+- Time: FC `time_boot_ms` is mapped onto the edge monotonic clock with a sliding minimum-delay estimator; frames are
+  shifted back by `frame_latency_ms` (USB + MediaMTX; **measure it**: point the camera at a blinking LED next to an
+  LED driven by the FC, or film a stopwatch). At 30 deg/s yaw, 100 ms of skew = 3 deg = ~50 m at 1 km.
+- Geometry: pinhole from `[camera] hfov_deg`, flat ground at AGL, rays shallower than `min_depression_deg` or longer
+  than `max_range_m` are refused. Uncertainty = first-order propagation of GNSS, height, attitude, yaw, mount and
+  time-skew sigmas (`sigma_*`), reported as `uncertainty_m` plus the error ellipse in `attrs.geo`.
+- Never dropped, always labelled (`attrs.position_source`): `drone-projected` -> `drone-position` (ray misses
+  ground) -> `drone-last-pose` (telemetry gap) -> `launch-site`.
+- Repeats: alerted ground spots are remembered for `alert_cooldown_s` across camera moves (`ground_dedup_m`).
+- Flight log: `data_dir/poses/*.jsonl` at 10 Hz (audit + replay). Bench demo without a vehicle:
+  `firepoint-edge replay clip.mp4 --config drone.toml --pose flight.jsonl [--pose-offset s]`.
+
+Install `pymavlink` on the Pi (`pip install 'firepoint-edge[mavlink]'`). Prefer UDP from `mavlink-router` over a
+direct serial port: the GCS keeps its link, and the systemd unit's `PrivateDevices=yes` stays intact.
+
+Limits (honest): flat-terrain assumption (relief and roofs go into `sigma_alt_m`; a DEM lookup is the next step);
+lens distortion ignored; the detector still pauses alerts while the image moves, so detection happens in hover or
+slow survey, which is how an operator inspects a candidate anyway. The wire sensor stays `thermal-ground` for
+contract compatibility; `attrs.platform = "drone"` tells them apart.
+
 ## Local endpoints (`:8090`, LAN, no internet needed)
 
 | Path | What |

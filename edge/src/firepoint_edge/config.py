@@ -24,6 +24,45 @@ class SiteConfig:
 
 
 @dataclass(frozen=True)
+class CameraConfig:
+    hfov_deg: float | None = None
+    vfov_deg: float | None = None
+
+
+@dataclass(frozen=True)
+class PlatformConfig:
+    kind: str = "fixed"
+    mavlink: str = "udpin:0.0.0.0:14550"
+    gimbal: str = "fixed"
+    mount_roll_deg: float = 0.0
+    mount_pitch_deg: float = -90.0
+    mount_yaw_deg: float = 0.0
+    frame_latency_ms: float = 150.0
+    max_pose_gap_s: float = 0.3
+    min_depression_deg: float = 5.0
+    max_range_m: float = 1500.0
+    sigma_h_m: float = 2.5
+    sigma_alt_m: float = 3.0
+    sigma_att_deg: float = 1.0
+    sigma_yaw_deg: float = 3.0
+    sigma_mount_deg: float = 1.0
+    sigma_time_s: float = 0.05
+    ground_dedup_m: float = 10.0
+    pose_log: bool = True
+    replay_pose: str = ""
+
+    def __post_init__(self):
+        if self.kind not in ("fixed", "drone"):
+            raise ConfigError(f"[platform] kind must be fixed|drone, got {self.kind!r}")
+        if self.gimbal not in ("fixed", "mavlink"):
+            raise ConfigError(f"[platform] gimbal must be fixed|mavlink, got {self.gimbal!r}")
+        if not 0.0 < self.min_depression_deg < 90.0:
+            raise ConfigError("[platform] min_depression_deg must be within (0, 90)")
+        if self.max_range_m <= 0 or self.frame_latency_ms < 0:
+            raise ConfigError("[platform] max_range_m must be > 0 and frame_latency_ms >= 0")
+
+
+@dataclass(frozen=True)
 class EdgeConfig:
     device_id: str
     source: str
@@ -47,6 +86,12 @@ class EdgeConfig:
     ignore_zones: tuple = ()
     detector: DetectorParams = field(default_factory=DetectorParams)
     tracker: TrackerParams = field(default_factory=TrackerParams)
+    platform: PlatformConfig = field(default_factory=PlatformConfig)
+    camera: CameraConfig = field(default_factory=CameraConfig)
+
+    def __post_init__(self):
+        if self.platform.kind == "drone" and self.camera.hfov_deg is None:
+            raise ConfigError('[camera] hfov_deg is required when [platform] kind = "drone"')
 
     @property
     def token(self) -> str | None:
@@ -86,6 +131,8 @@ def load(path: Path) -> EdgeConfig:
         "site",
         "detector",
         "tracker",
+        "platform",
+        "camera",
     }
     if set(raw) - top:
         raise ConfigError(f"unknown keys: {sorted(set(raw) - top)}")
@@ -115,4 +162,6 @@ def load(path: Path) -> EdgeConfig:
         ignore_zones=tuple(tuple(int(v) for v in z) for z in raw.get("ignore_zones", [])),
         detector=_mk(DetectorParams, raw.get("detector"), "detector"),
         tracker=_mk(TrackerParams, raw.get("tracker"), "tracker"),
+        platform=_mk(PlatformConfig, raw.get("platform"), "platform"),
+        camera=_mk(CameraConfig, raw.get("camera"), "camera"),
     )
