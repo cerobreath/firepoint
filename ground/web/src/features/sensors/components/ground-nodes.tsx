@@ -1,5 +1,8 @@
+import { Link } from "react-router"
+
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
+import { paths } from "@/config/paths"
 import { useNow } from "@/hooks/use-now"
 import { useDevices } from "@/lib/api/devices/get-devices"
 import type { Device } from "@/types/api"
@@ -19,6 +22,9 @@ import {
 } from "./sensors-section"
 
 export const DIAGNOSTICS_PANE_ID = "node-diagnostics"
+
+const ROW_ACTION =
+  "h-8 rounded-[2px] px-0 text-[15px] leading-[18px] font-bold text-primary hover:bg-transparent hover:text-primary hover:underline dark:hover:bg-transparent"
 
 const ROW_GRID =
   "grid h-12 grid-cols-[280px_240px_200px_1fr_auto] items-center border-b border-hairline text-[15px] leading-[18px]"
@@ -59,15 +65,27 @@ function GroundNodeRow({
         </span>
       </span>
       <StateText reading={DEVICE_STATE[device.state]} />
-      <Button
-        variant="ghost"
-        aria-expanded={selected}
-        aria-controls={selected ? DIAGNOSTICS_PANE_ID : undefined}
-        onClick={() => onToggleDiagnostics(device.device_id)}
-        className="h-8 rounded-[2px] px-0 text-[15px] leading-[18px] font-bold text-primary hover:bg-transparent hover:text-primary hover:underline dark:hover:bg-transparent"
-      >
-        {selected ? "Hide diagnostics" : "Show diagnostics"}
-      </Button>
+      <span className="flex items-center gap-6">
+        {device.state !== "revoked" && (
+          <Button asChild variant="ghost" className={ROW_ACTION}>
+            <Link
+              to={paths.camera.getHref(device.device_id)}
+              aria-label={`Live view, ${label}`}
+            >
+              Live view
+            </Link>
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          aria-expanded={selected}
+          aria-controls={selected ? DIAGNOSTICS_PANE_ID : undefined}
+          onClick={() => onToggleDiagnostics(device.device_id)}
+          className={ROW_ACTION}
+        >
+          {selected ? "Hide diagnostics" : "Show diagnostics"}
+        </Button>
+      </span>
     </li>
   )
 }

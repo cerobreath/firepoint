@@ -23,6 +23,11 @@ export const paths = {
   },
   list: { path: "/list", getHref: () => "/list" },
   sensors: { path: "/sensors", getHref: () => "/sensors" },
+  camera: {
+    path: "/sensors/:deviceId/live",
+    getHref: (deviceId: string) =>
+      `/sensors/${encodeURIComponent(deviceId)}/live`,
+  },
   audit: { path: "/audit", getHref: () => "/audit" },
   signIn: {
     path: "/sign-in",

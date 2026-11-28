@@ -19,17 +19,10 @@ import {
 } from "../utils/sensor-format"
 import { diagnosticsPaneMotion } from "../utils/sensors-motion"
 
+import { DiagnosticSpec } from "./diagnostic-spec"
 import { DIAGNOSTICS_PANE_ID } from "./ground-nodes"
+import { LiveViewBlock } from "./live-view-block"
 import { ReadingValue } from "./sensor-glyph"
-
-function Spec({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex flex-col gap-1">
-      <dt className="text-[13px] leading-4 text-text-2">{label}</dt>
-      <dd className="text-[15px] leading-[18px] text-text-1">{children}</dd>
-    </div>
-  )
-}
 
 function PaneBlock({
   children,
@@ -57,16 +50,24 @@ function Diagnostics({
     <>
       <PaneBlock className="pt-5 pb-[22px]">
         <dl className="grid grid-cols-[168px_1fr] gap-y-5">
-          <Spec label="Frame rate">{formatFrameRate(status.fps)}</Spec>
-          <Spec label="Latency p95">
+          <DiagnosticSpec label="Frame rate">
+            {formatFrameRate(status.fps)}
+          </DiagnosticSpec>
+          <DiagnosticSpec label="Latency p95">
             {formatLatency(status.latency_ms_p95)}
-          </Spec>
-          <Spec label="Link">
+          </DiagnosticSpec>
+          <DiagnosticSpec label="Link">
             <ReadingValue reading={linkReading(status.link)} />
-          </Spec>
-          <Spec label="Queue">{formatQueue(status.queue_pending)}</Spec>
-          <Spec label="Camera moves">{status.camera_moves}</Spec>
-          <Spec label="Active tracks">{status.active_tracks}</Spec>
+          </DiagnosticSpec>
+          <DiagnosticSpec label="Queue">
+            {formatQueue(status.queue_pending)}
+          </DiagnosticSpec>
+          <DiagnosticSpec label="Camera moves">
+            {status.camera_moves}
+          </DiagnosticSpec>
+          <DiagnosticSpec label="Active tracks">
+            {status.active_tracks}
+          </DiagnosticSpec>
         </dl>
       </PaneBlock>
       <PaneBlock className="pt-[17px] pb-5">
@@ -74,14 +75,22 @@ function Diagnostics({
           Suppressed
         </h3>
         <dl className="mt-2.5 grid grid-cols-[112px_120px_1fr]">
-          <Spec label="Repeats">{status.suppressed.repeats}</Spec>
-          <Spec label="Residual heat">{status.suppressed.residual_heat}</Spec>
-          <Spec label="Reflections">{status.suppressed.reflection}</Spec>
+          <DiagnosticSpec label="Repeats">
+            {status.suppressed.repeats}
+          </DiagnosticSpec>
+          <DiagnosticSpec label="Residual heat">
+            {status.suppressed.residual_heat}
+          </DiagnosticSpec>
+          <DiagnosticSpec label="Reflections">
+            {status.suppressed.reflection}
+          </DiagnosticSpec>
         </dl>
       </PaneBlock>
       <PaneBlock className="pt-[17px] pb-5">
         <dl>
-          <Spec label="Position">{formatPosition(status.site)}</Spec>
+          <DiagnosticSpec label="Position">
+            {formatPosition(status.site)}
+          </DiagnosticSpec>
         </dl>
       </PaneBlock>
       {reportedAt && (
@@ -144,6 +153,7 @@ export function NodeDiagnosticsPane({
           <PanelRightClose className="size-3.5" strokeWidth={1.5} />
         </Button>
       </div>
+      {device.state !== "revoked" && <LiveViewBlock device={device} />}
       {!canSeeDiagnostics && (
         <PaneNote>Diagnostics are available to operators.</PaneNote>
       )}

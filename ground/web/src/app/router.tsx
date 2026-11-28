@@ -30,6 +30,11 @@ export const routes = [
           import("./routes/sensors").then((m) => ({ Component: m.default })),
       },
       {
+        path: paths.camera.path,
+        lazy: () =>
+          import("./routes/camera").then((m) => ({ Component: m.default })),
+      },
+      {
         path: paths.audit.path,
         lazy: () =>
           import("./routes/audit").then((m) => ({ Component: m.default })),

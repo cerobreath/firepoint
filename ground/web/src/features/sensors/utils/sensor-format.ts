@@ -71,3 +71,20 @@ export const formatQueue = (pending: number) => `${pending} pending`
 
 export const formatPosition = (site: DeviceDiagnostics["site"]) =>
   site ? `Fixed site, ±${Math.round(site.uncertainty_m)} m` : "Not reported"
+
+export const formatPositionSource = (site: DeviceDiagnostics["site"]) =>
+  site
+    ? site.source
+        .replace(/[_+]/g, " ")
+        .replace(/^./, (first) => first.toUpperCase())
+    : "Not reported"
+
+export function syncReading(syncOnline: boolean | null): StateReading {
+  if (syncOnline === null) return { text: "Unknown", abnormal: false }
+  return syncOnline
+    ? { text: "Online", abnormal: false }
+    : { text: "Buffering offline", abnormal: true }
+}
+
+export const formatErrorRadius = (site: DeviceDiagnostics["site"]) =>
+  site ? `±${Math.round(site.uncertainty_m)} m` : "Not reported"
