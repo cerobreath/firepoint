@@ -43,7 +43,9 @@ and DDE sharpens edges (intel `f272add2`). Pixel values are not temperatures. Th
    track ended gets its own track), 60 s alert cooldown per image region, operator ignore zones. The
    cooldown counts an alert of the other kind (static after moving, or the reverse) as a repeat only when
    its contrast is within 1.1x of the alerted one (the same person standing still or walking off); a
-   fire started near where an intruder was alerted is hotter than the person and alerts.
+   fire started near where an intruder was alerted is hotter than the person and alerts. A static alert
+   near an alerted hotspot is a repeat unless its track was born by merging with that hotspot's track
+   (a fire joining it); a fire small enough to be absorbed into the hotspot's own track is not yet caught.
    Merges and splits: when a track loses its blob because it merged with a nearby warm object or split
    off from it, the new track born there inherits the "already alerted mover" identity (a split passes
    one per fragment, largest first; a merge carries all). A moving fragment that carries it is not

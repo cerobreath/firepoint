@@ -583,3 +583,28 @@ def test_fire_started_where_an_intruder_was_alerted_still_alerts(tmp_path):
     _node, alerts = _run_node(tmp_path, frames)
     fire = [a for a in alerts if a.attrs["verified"] != "moving"]
     assert len(_moving_alerts(alerts)) == 1 and len(fire) == 1, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
+
+
+def test_fire_merging_with_an_alerted_hotspot_alerts(tmp_path):
+    rng = np.random.default_rng(52)
+    frames = []
+    for i in range(120):
+        f = scene(rng)
+        f[200:240, 300:340] = 230
+        if i >= 60:
+            f[200:240, 344:384] = 230
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    assert len(alerts) == 2, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
+
+
+def test_hotspot_re_tracked_after_a_long_occlusion_does_not_alert_again(tmp_path):
+    rng = np.random.default_rng(53)
+    frames = []
+    for i in range(150):
+        f = scene(rng)
+        if not 50 <= i < 90:
+            f[200:240, 300:340] = 230
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    assert len(alerts) == 1, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]

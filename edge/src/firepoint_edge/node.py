@@ -35,6 +35,7 @@ class AlertRegion:
     last_seen: float
     moving: bool
     peak_z: float
+    track_id: int
 
 
 class Occupancy(NamedTuple):
@@ -215,6 +216,7 @@ class EdgeNode:
         self.suppressed_continuation = 0
         self.mover_identities: dict[int, int] = {}
         self.merged_movers: set[int] = set()
+        self.grown_from: dict[int, set[int]] = {}
         self.occupancy: list[Occupancy] = []
         self.dropped_transient = 0
         self.pending: dict[int, tuple[Track, float]] = {}
@@ -302,6 +304,7 @@ class EdgeNode:
         blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
         confirmed, _ended = self.trk.update(blobs, t_mono)
         self._inherit_mover_identities(t_mono)
+        self._record_merges(t_mono)
         for tr in self.trk.tracks.values():
             if tr.confirmed:
                 for r in self.regions:
@@ -380,6 +383,7 @@ class EdgeNode:
             self.weak_watch.clear()
             self.mover_identities.clear()
             self.merged_movers.clear()
+            self.grown_from.clear()
             self.regions.clear()
             self.occupancy.clear()
             return
@@ -389,6 +393,21 @@ class EdgeNode:
         for region in self.regions:
             region.bbox = shift_box(region.bbox, sx, sy)
         self.occupancy = [o._replace(bbox=shift_box(o.bbox, sx, sy)) for o in self.occupancy]
+
+    def _record_merges(self, t_mono: float) -> None:
+        known = self.trk.tracks.keys()
+        self.grown_from = {tid: parents for tid, parents in self.grown_from.items() if tid in known or self.trk.is_revivable(tid)}
+        for child in self.trk.tracks.values():
+            if child.first_t != t_mono or not child.parents:
+                continue
+            area = child.bbox[2] * child.bbox[3]
+            for pid in child.parents:
+                parent = self.trk.tracks.get(pid)
+                if parent is None or area <= parent.bbox[2] * parent.bbox[3] or t_mono - parent.last_t >= self.cfg.settle_s:
+                    continue
+                bloated_into_background = child.hist[0].mean_z < 0.6 * parent.hist[-1].mean_z
+                if not bloated_into_background:
+                    self.grown_from.setdefault(child.track_id, set()).add(pid)
 
     def _inherit_mover_identities(self, t_mono: float) -> None:
         self.mover_identities = {tid: n for tid, n in self.mover_identities.items() if n and (tid in self.trk.tracks or self.trk.is_revivable(tid))}
@@ -458,7 +477,7 @@ class EdgeNode:
             hit.last_seen = t_mono
             self.suppressed += 1
             return []
-        self.regions.append(AlertRegion(tr.bbox, t_mono, moving, tr.peak_z))
+        self.regions.append(AlertRegion(tr.bbox, t_mono, moving, tr.peak_z, tr.track_id))
         placement = self.locator.place(tr.peak_bbox, (gray.shape[1], gray.shape[0]), tr.peak_t)
         if placement.precise and self._ground_repeat(placement, t_mono):
             self.suppressed_ground += 1
@@ -482,8 +501,10 @@ class EdgeNode:
         return False
 
     def _same_alerted_object(self, region: AlertRegion, tr: Track, moving: bool) -> bool:
-        if region.moving == moving:
+        if region.moving and moving:
             return True
+        if not region.moving and not moving:
+            return region.track_id not in self.grown_from.get(tr.track_id, ())
         limit = self.cfg.standing_mover_max_contrast_ratio
         return tr.peak_z <= limit * region.peak_z and region.peak_z <= limit * tr.peak_z
 
