@@ -81,6 +81,9 @@ export function createMaplibreMock() {
       mapCalls.push({ method: "zoomOut", args })
     }
     resize() {}
+    redraw() {
+      return this
+    }
     remove() {}
   }
   class FakeMarker {

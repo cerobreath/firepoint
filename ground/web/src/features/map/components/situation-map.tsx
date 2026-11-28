@@ -3,6 +3,7 @@ import type { GeoJSONSource, MapMouseEvent } from "maplibre-gl"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { toast } from "sonner"
 
 import { useAppTheme } from "@/hooks/use-app-theme"
 import { useShouldReduceMotion } from "@/hooks/use-should-reduce-motion"
@@ -53,6 +54,34 @@ const VISIBLE_MARGIN_PX = 64
 const EASE_MS = DURATION.page * 1000
 const ZOOM_MS = DURATION.panel * 1000
 const RANGE_RECALC_LATITUDE_DEG = 1
+const GEOLOCATION_TIMEOUT_MS = 10_000
+const GEOLOCATION_MAX_AGE_MS = 60_000
+const PERMISSION_DENIED = 1
+
+type OwnPosition = { lng: number; lat: number; accuracyM: number }
+
+const accuracyCircle = ({ lng, lat, accuracyM }: OwnPosition) => {
+  const steps = 64
+  const latRadius = accuracyM / 111_320
+  const lngRadius = latRadius / Math.cos((lat * Math.PI) / 180)
+  const ring = Array.from({ length: steps + 1 }, (_, index) => {
+    const angle = (index / steps) * 2 * Math.PI
+    return [lng + lngRadius * Math.cos(angle), lat + latRadius * Math.sin(angle)]
+  })
+  return {
+    type: "Feature" as const,
+    properties: {},
+    geometry: { type: "Polygon" as const, coordinates: [ring] },
+  }
+}
+
+const ownPositionElement = () => {
+  const element = document.createElement("div")
+  element.setAttribute("aria-label", "Your location")
+  element.style.cssText =
+    "width:14px;height:14px;border-radius:9999px;background:#E6DCC3;box-shadow:0 0 0 2px #12110D"
+  return element
+}
 
 type MapView = {
   zoom: number
@@ -106,6 +135,8 @@ export function SituationMap({
   const [clusterZoom, setClusterZoom] = useState(INITIAL_ZOOM)
   const markerHosts = useMemo(() => new MarkerHosts(), [])
   const easedKey = useRef<string | null>(null)
+  const [ownPosition, setOwnPosition] = useState<OwnPosition | null>(null)
+  const [locating, setLocating] = useState(false)
   const [cursor, setCursor] = useState<Position | null>(null)
   const [basemap, setBasemap] = useState<Basemap>("satellite")
   const [showHeat, setShowHeat] = useState(true)
@@ -169,6 +200,16 @@ export function SituationMap({
           maxzoom,
           paint: HEAT_PAINT,
         })
+      instance.addSource(SOURCE.ownAccuracy, {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      })
+      instance.addLayer({
+        id: LAYER.ownAccuracy,
+        type: "fill",
+        source: SOURCE.ownAccuracy,
+        paint: { "fill-color": "#E6DCC3", "fill-opacity": 0.12 },
+      })
       setMap(instance)
       syncView()
       settle()
@@ -190,7 +231,10 @@ export function SituationMap({
       setCursor({ lng: event.lngLat.lng, lat: event.lngLat.lat })
     )
     instance.on("mouseout", () => setCursor(null))
-    const resizeObserver = new ResizeObserver(() => instance.resize())
+    const resizeObserver = new ResizeObserver(() => {
+      instance.resize()
+      instance.redraw()
+    })
     resizeObserver.observe(container.current)
     return () => {
       resizeObserver.disconnect()
@@ -314,6 +358,58 @@ export function SituationMap({
     )
   }, [map, markerHosts, clusters, candidates, selectedKey])
 
+  useEffect(() => {
+    if (!map || !ownPosition) return
+    map
+      .getSource<GeoJSONSource>(SOURCE.ownAccuracy)
+      ?.setData(accuracyCircle(ownPosition))
+    const marker = new maplibregl.Marker({
+      element: ownPositionElement(),
+      anchor: "center",
+    })
+      .setLngLat([ownPosition.lng, ownPosition.lat])
+      .addTo(map)
+    return () => {
+      marker.remove()
+    }
+  }, [map, ownPosition])
+
+  const showMyLocation = () => {
+    if (!("geolocation" in navigator)) {
+      toast.error("Location is not available in this browser.")
+      return
+    }
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        setLocating(false)
+        setOwnPosition({
+          lng: coords.longitude,
+          lat: coords.latitude,
+          accuracyM: coords.accuracy,
+        })
+        map?.easeTo({
+          center: [coords.longitude, coords.latitude],
+          zoom: Math.max(map.getZoom(), LOCATE_MIN_ZOOM),
+          duration: reduceMotion ? 0 : EASE_MS,
+        })
+      },
+      (error) => {
+        setLocating(false)
+        toast.error(
+          error.code === PERMISSION_DENIED
+            ? "Location access was denied."
+            : "Your location could not be determined."
+        )
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: GEOLOCATION_TIMEOUT_MS,
+        maximumAge: GEOLOCATION_MAX_AGE_MS,
+      }
+    )
+  }
+
   const zoomBy = (direction: 1 | -1) => {
     const options = { duration: reduceMotion ? 0 : ZOOM_MS }
     if (direction === 1) map?.zoomIn(options)
@@ -375,6 +471,9 @@ export function SituationMap({
           onZoomOut={() => zoomBy(-1)}
           onLocate={locateSelected}
           canLocate={!!selectedCentroid}
+          onShowMyLocation={showMyLocation}
+          myLocationShown={!!ownPosition}
+          locating={locating}
           legendVisible={legendVisible}
           onLegendVisibleChange={setLegendVisible}
         />

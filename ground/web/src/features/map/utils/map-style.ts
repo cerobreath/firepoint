@@ -47,6 +47,7 @@ const BASEMAP_SOURCE: Record<Basemap, RasterSourceSpecification> = {
 export const LAYER = {
   base: "base",
   dim: "dim",
+  ownAccuracy: "own-accuracy",
 } as const
 
 export const heatLayerId = (res: number) => `heat-fill-r${res}`
@@ -55,6 +56,7 @@ export const SOURCE = {
   base: "base",
   dim: "dim",
   heat: "heat",
+  ownAccuracy: "own-accuracy",
 } as const
 
 const BASE_PAINT = { "raster-fade-duration": 150 }

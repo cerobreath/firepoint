@@ -295,6 +295,32 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     expect(screen.queryByRole("region", { name: "Map legend" })).toBeNull()
   })
 
+  it("centres on the operator's own position and marks it", async () => {
+    const getCurrentPosition = vi.fn((success: PositionCallback) =>
+      success({
+        coords: { longitude: 31.2893, latitude: 51.4982, accuracy: 35 },
+      } as GeolocationPosition)
+    )
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      geolocation: { getCurrentPosition },
+    })
+    renderApp()
+    const button = await screen.findByRole("button", {
+      name: "Show my location",
+    })
+    await waitFor(() => expect(button).toBeEnabled())
+    mapCalls.length = 0
+    await userEvent.click(button)
+    expect(getCurrentPosition).toHaveBeenCalled()
+    await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"))
+    expect(
+      mapCalls.find((c) => c.method === "easeTo")?.args[0]
+    ).toMatchObject({ center: [31.2893, 51.4982] })
+    expect(await screen.findByLabelText("Your location")).toBeInTheDocument()
+    vi.unstubAllGlobals()
+  })
+
   it("switches the cursor coordinates between DD and DMS", async () => {
     renderApp()
     const position = await screen.findByLabelText("Cursor position")

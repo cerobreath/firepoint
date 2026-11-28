@@ -1,4 +1,4 @@
-import { Layers, LocateFixed, Minus, Plus } from "lucide-react"
+import { Layers, LoaderCircle, LocateFixed, Minus, Navigation, Plus } from "lucide-react"
 import type { ComponentProps } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -24,6 +24,9 @@ type MapZoomRailProps = {
   onZoomOut: () => void
   onLocate: () => void
   canLocate: boolean
+  onShowMyLocation: () => void
+  myLocationShown: boolean
+  locating: boolean
   legendVisible: boolean
   onLegendVisibleChange: (visible: boolean) => void
 }
@@ -33,6 +36,9 @@ export function MapZoomRail({
   onZoomOut,
   onLocate,
   canLocate,
+  onShowMyLocation,
+  myLocationShown,
+  locating,
   legendVisible,
   onLegendVisibleChange,
 }: MapZoomRailProps) {
@@ -50,6 +56,19 @@ export function MapZoomRail({
         disabled={!canLocate}
       >
         <LocateFixed strokeWidth={1.5} />
+      </RailButton>
+      <RailButton
+        aria-label="Show my location"
+        aria-pressed={myLocationShown}
+        aria-busy={locating || undefined}
+        onClick={onShowMyLocation}
+        disabled={locating}
+      >
+        {locating ? (
+          <LoaderCircle className="animate-spin" strokeWidth={1.5} />
+        ) : (
+          <Navigation strokeWidth={1.5} />
+        )}
       </RailButton>
       <RailButton
         aria-label="Legend"
