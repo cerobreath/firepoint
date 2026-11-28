@@ -48,7 +48,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
       />
     )
 
-  if (whoami.isError)
+  if (whoami.isError && !whoami.data)
     return (
       <Empty className="min-h-svh">
         <EmptyHeader>

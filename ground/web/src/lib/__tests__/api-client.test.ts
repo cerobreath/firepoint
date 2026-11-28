@@ -2,7 +2,8 @@ import { http, HttpResponse } from "msw"
 import { toast } from "sonner"
 import { describe, expect, it, vi } from "vitest"
 
-import { api } from "@/lib/api-client"
+import { api, STATION_UNREACHABLE_MESSAGE } from "@/lib/api-client"
+import { getStationUnreachableSince } from "@/lib/station-reachability"
 import { server } from "@/testing/mocks/server"
 
 const captureHeaders = () => {
@@ -48,5 +49,37 @@ describe("api client", () => {
     await expect(api.get("/api/v1/missing")).rejects.toThrow()
     expect(spy).toHaveBeenCalledWith("Not Found")
     spy.mockRestore()
+  })
+
+  it("turns a burst of gateway errors into one deduplicated unreachable toast", async () => {
+    server.use(
+      http.get("*/api/v1/outage", () => new HttpResponse(null, { status: 503 }))
+    )
+    const spy = vi.spyOn(toast, "error")
+    await Promise.allSettled([
+      api.get("/api/v1/outage"),
+      api.get("/api/v1/outage"),
+      api.get("/api/v1/outage"),
+    ])
+    expect(spy).toHaveBeenCalled()
+    for (const call of spy.mock.calls)
+      expect(call).toEqual([
+        STATION_UNREACHABLE_MESSAGE,
+        { id: "station-unreachable" },
+      ])
+    spy.mockRestore()
+  })
+
+  it("marks the station unreachable on a gateway error and reachable on the next answer", async () => {
+    server.use(
+      http.get("*/api/v1/outage", () => new HttpResponse(null, { status: 502 }))
+    )
+    await expect(api.get("/api/v1/outage")).rejects.toThrow(
+      STATION_UNREACHABLE_MESSAGE
+    )
+    expect(getStationUnreachableSince()).not.toBeNull()
+    captureHeaders()
+    await api.get("/api/v1/probe")
+    expect(getStationUnreachableSince()).toBeNull()
   })
 })

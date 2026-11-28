@@ -1,4 +1,5 @@
 import userEvent from "@testing-library/user-event"
+import { http, HttpResponse } from "msw"
 import { toast } from "sonner"
 import {
   afterEach,
@@ -16,7 +17,8 @@ import {
   installFakeEventSource,
 } from "@/testing/mocks/event-source"
 import { db, resetDb } from "@/testing/mocks/handlers"
-import { act, renderApp, screen, waitFor } from "@/testing/test-utils"
+import { server } from "@/testing/mocks/server"
+import { act, renderApp, screen, waitFor, within } from "@/testing/test-utils"
 
 vi.mock("maplibre-gl", async () =>
   (await import("@/testing/mocks/maplibre")).createMaplibreMock()
@@ -200,6 +202,54 @@ describe("notification-banners: connection lost", () => {
 
     act(() => stream().open())
     await waitFor(() => expect(connectionBanner()).not.toBeInTheDocument())
+  })
+
+  it("appears when the stream never opens within five seconds of page load", async () => {
+    renderApp("/list")
+    await screen.findByRole(
+      "navigation",
+      { name: "Primary" },
+      { timeout: 5000 }
+    )
+    act(() => vi.advanceTimersByTime(5100))
+    expect(
+      await screen.findByRole(
+        "region",
+        { name: "Connection lost" },
+        { timeout: 3000 }
+      )
+    ).toBeInTheDocument()
+    act(() => stream().open())
+    await waitFor(() => expect(connectionBanner()).not.toBeInTheDocument(), {
+      timeout: 3000,
+    })
+  })
+
+  it("appears when the station stops answering while the stream still looks open", async () => {
+    await openApp()
+    const dataAge = screen.getByRole("list", { name: "Data age" })
+    await within(dataAge).findByText("Radar", {}, { timeout: 3000 })
+    server.use(
+      http.get("*/api/v1/*", () => new HttpResponse(null, { status: 503 }))
+    )
+    act(() => stream().open())
+    expect(
+      await within(dataAge).findByText("Updates", {}, { timeout: 3000 })
+    ).toBeInTheDocument()
+    act(() => vi.advanceTimersByTime(5100))
+    expect(
+      await screen.findByRole(
+        "region",
+        { name: "Connection lost" },
+        { timeout: 3000 }
+      )
+    ).toBeInTheDocument()
+    server.resetHandlers()
+    act(() => stream().open())
+    await waitFor(() => expect(connectionBanner()).not.toBeInTheDocument(), {
+      timeout: 3000,
+    })
+    expect(within(dataAge).queryByText("Updates")).toBeNull()
   })
 
   it("stays hidden when the stream recovers within five seconds", async () => {

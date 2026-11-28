@@ -1,8 +1,12 @@
 import { vi } from "vitest"
 
 export class FakeEventSource {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSED = 2
   static instances: FakeEventSource[] = []
   url: string
+  readyState = FakeEventSource.CONNECTING
   onerror: (() => void) | null = null
   closed = false
   private listeners = new Map<string, ((event: MessageEvent) => void)[]>()
@@ -26,15 +30,20 @@ export class FakeEventSource {
   }
 
   open() {
+    this.readyState = FakeEventSource.OPEN
     this.emit("hello", { version: "test" })
   }
 
-  fail() {
+  fail({ closed = false }: { closed?: boolean } = {}) {
+    this.readyState = closed
+      ? FakeEventSource.CLOSED
+      : FakeEventSource.CONNECTING
     this.onerror?.()
   }
 
   close() {
     this.closed = true
+    this.readyState = FakeEventSource.CLOSED
   }
 }
 

@@ -37,7 +37,10 @@ function TableMessage({ children }: { children: ReactNode }) {
 }
 
 type ListViewProps = {
-  renderDetail: (candidateKey: string, select: (key: string) => void) => ReactNode
+  renderDetail: (
+    candidateKey: string,
+    select: (key: string) => void
+  ) => ReactNode
 }
 
 export function ListView({ renderDetail }: ListViewProps) {
@@ -91,7 +94,7 @@ export function ListView({ renderDetail }: ListViewProps) {
   }, [rows, selectedKey, select])
 
   const message = (() => {
-    if (candidates.isError)
+    if (candidates.isError && !candidates.data)
       return (
         <TableMessage>
           <p className="text-[15px] leading-[18px] text-text-1">

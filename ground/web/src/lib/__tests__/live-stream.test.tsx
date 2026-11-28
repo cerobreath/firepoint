@@ -13,11 +13,16 @@ import type { StreamPayloads } from "@/types/stream"
 import { candidateKeys } from "../api/candidates/keys"
 import { reviewKeys } from "../api/reviews/keys"
 import { statsKeys } from "../api/stats/keys"
+import { STREAM_REOPEN_DELAY_MS } from "../event-stream"
 import {
   LiveStreamProvider,
   useLiveStream,
   useStreamEvent,
 } from "../live-stream"
+import {
+  reportStationReachable,
+  reportStationUnreachable,
+} from "../station-reachability"
 
 const stream = () => FakeEventSource.instances[0]
 
@@ -125,5 +130,64 @@ describe("LiveStreamProvider", () => {
     const { unmount } = setup()
     unmount()
     expect(stream().closed).toBe(true)
+  })
+
+  it("reopens the stream itself when the browser gives up after an error", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      setup()
+      act(() => stream().open())
+      act(() => stream().fail({ closed: true }))
+      expect(screen.getByText("reconnecting|seen|lost")).toBeInTheDocument()
+      expect(FakeEventSource.instances).toHaveLength(1)
+      act(() => vi.advanceTimersByTime(STREAM_REOPEN_DELAY_MS))
+      expect(FakeEventSource.instances).toHaveLength(2)
+      act(() => FakeEventSource.latest().open())
+      expect(screen.getByText("live|seen|ok")).toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("leaves a stream the browser is still retrying to the browser", () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      setup()
+      act(() => stream().open())
+      act(() => stream().fail())
+      act(() => vi.advanceTimersByTime(STREAM_REOPEN_DELAY_MS))
+      expect(FakeEventSource.instances).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("reports reconnecting while the station is unreachable and reopens a stream that only looked open", () => {
+    setup()
+    act(() => stream().open())
+    act(() => reportStationUnreachable())
+    expect(screen.getByText("reconnecting|seen|lost")).toBeInTheDocument()
+    act(() => reportStationReachable())
+    expect(FakeEventSource.instances).toHaveLength(2)
+    expect(stream().closed).toBe(true)
+    act(() => FakeEventSource.latest().open())
+    expect(screen.getByText("live|seen|ok")).toBeInTheDocument()
+  })
+
+  it("keeps the stream that brought the station back", () => {
+    setup()
+    act(() => reportStationUnreachable())
+    act(() => stream().open())
+    expect(FakeEventSource.instances).toHaveLength(1)
+    expect(screen.getByText("live|seen|ok")).toBeInTheDocument()
+  })
+
+  it("opens a fresh stream when the station answers again and the stream is not live", () => {
+    setup()
+    act(() => reportStationUnreachable())
+    act(() => stream().fail())
+    act(() => reportStationReachable())
+    expect(FakeEventSource.instances).toHaveLength(2)
+    expect(FakeEventSource.instances[0].closed).toBe(true)
   })
 })

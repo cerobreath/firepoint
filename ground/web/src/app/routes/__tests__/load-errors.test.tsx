@@ -3,12 +3,16 @@ import { http, HttpResponse } from "msw"
 import { toast } from "sonner"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { STATION_UNREACHABLE_MESSAGE } from "@/lib/api-client"
 import { UNEXPECTED_RESPONSE_MESSAGE } from "@/lib/react-query"
-import { installFakeEventSource } from "@/testing/mocks/event-source"
+import {
+  FakeEventSource,
+  installFakeEventSource,
+} from "@/testing/mocks/event-source"
 import { resetDb } from "@/testing/mocks/handlers"
 import { candidateKeyOf } from "@/testing/mocks/kyiv-fixtures"
 import { server } from "@/testing/mocks/server"
-import { renderApp, screen, waitFor, within } from "@/testing/test-utils"
+import { act, renderApp, screen, waitFor, within } from "@/testing/test-utils"
 
 vi.mock("maplibre-gl", async () =>
   (await import("@/testing/mocks/maplibre")).createMaplibreMock()
@@ -172,5 +176,32 @@ describe("unreadable responses", () => {
     ).toBeInTheDocument()
     expect(unexpectedResponseToasts()).toBe(0)
     expect(toastError).toHaveBeenCalledWith("Internal Server Error")
+  })
+})
+
+describe("an outage after the data has loaded", () => {
+  it("keeps the loaded detections on screen and raises one unreachable toast", async () => {
+    renderApp("/list")
+    const table = await screen.findByRole("table", { name: "Detections" })
+    await waitFor(() =>
+      expect(within(table).getAllByRole("row").length).toBeGreaterThan(1)
+    )
+    const loadedRows = within(table).getAllByRole("row").length
+    server.use(
+      http.get("*/api/v1/*", () => new HttpResponse(null, { status: 503 }))
+    )
+    act(() => FakeEventSource.latest().open())
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(STATION_UNREACHABLE_MESSAGE, {
+        id: "station-unreachable",
+      })
+    )
+    expect(within(table).getAllByRole("row")).toHaveLength(loadedRows)
+    expect(screen.queryByText("Detections could not be loaded.")).toBeNull()
+    expect(
+      toastError.mock.calls.every(
+        ([message]) => message === STATION_UNREACHABLE_MESSAGE
+      )
+    ).toBe(true)
   })
 })

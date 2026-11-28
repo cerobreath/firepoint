@@ -16,7 +16,11 @@ import {
 } from "@/types/stream"
 
 import { useOperatorToken } from "./auth"
-import { openEventStream } from "./event-stream"
+import { type EventStreamConnection, openEventStream } from "./event-stream"
+import {
+  reportStationReachable,
+  useStationUnreachableSince,
+} from "./station-reachability"
 import {
   INVALIDATION_DEBOUNCE_MS,
   invalidationsFor,
@@ -110,11 +114,35 @@ export function useStreamEvent<E extends StreamEvent>(
 
 const keyId = (key: QueryKey) => JSON.stringify(key)
 
+const withReachability = (
+  status: LiveStreamStatus,
+  unreachableSince: number | null
+): LiveStreamStatus =>
+  unreachableSince === null || status.state === "reconnecting"
+    ? status
+    : {
+        ...status,
+        state: "reconnecting",
+        lostAt: status.lostAt ?? unreachableSince,
+      }
+
 export function LiveStreamProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient()
   const token = useOperatorToken()
   const bus = useMemo(() => createStreamBus(), [])
   const [status, setStatus] = useState<LiveStreamStatus>(INITIAL_STATUS)
+  const unreachableSince = useStationUnreachableSince()
+  const connection = useRef<EventStreamConnection | null>(null)
+  const wasUnreachable = useRef(false)
+  const openedSinceUnreachable = useRef(false)
+
+  useEffect(() => {
+    const unreachable = unreachableSince !== null
+    if (unreachable) openedSinceUnreachable.current = false
+    else if (wasUnreachable.current && !openedSinceUnreachable.current)
+      connection.current?.reopen()
+    wasUnreachable.current = unreachable
+  }, [unreachableSince])
 
   useEffect(() => {
     const pending = new Map<string, QueryKey>()
@@ -123,9 +151,11 @@ export function LiveStreamProvider({ children }: { children: ReactNode }) {
       pending.forEach((queryKey) => queryClient.invalidateQueries({ queryKey }))
       pending.clear()
     }
-    const close = openEventStream({
+    const stream = openEventStream({
       onOpen: () => {
         setStatus({ state: "live", lastEventAt: Date.now(), lostAt: null })
+        openedSinceUnreachable.current = true
+        reportStationReachable()
         queryClient.invalidateQueries()
       },
       onError: () =>
@@ -143,15 +173,19 @@ export function LiveStreamProvider({ children }: { children: ReactNode }) {
         timer = setTimeout(flush, INVALIDATION_DEBOUNCE_MS)
       },
     })
+    connection.current = stream
     return () => {
       clearTimeout(timer)
-      close()
+      connection.current = null
+      stream.close()
     }
   }, [queryClient, token, bus])
 
   return (
     <StreamBusContext.Provider value={bus}>
-      <LiveStreamStatusContext.Provider value={status}>
+      <LiveStreamStatusContext.Provider
+        value={withReachability(status, unreachableSince)}
+      >
         {children}
       </LiveStreamStatusContext.Provider>
     </StreamBusContext.Provider>
