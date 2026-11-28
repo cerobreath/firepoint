@@ -23,6 +23,29 @@ open http://localhost:8080      # dashboard; Grafana http://localhost:3000
 `bootstrap` runs once per deploy: it applies migrations (under an advisory lock), creates the bucket and the JetStream
 stream. `api` and `worker` start only after it succeeds.
 
+## Frontend development
+
+Owners: Denys (frontend, `web/`), Andrii (backend, everything else under `ground/`).
+
+```bash
+cd firepoint/ground
+make dev     # .env with random local secrets + full stack + Vite with HMR in a container
+make seed    # synthetic screen run (8 incidents around Kyiv, S1/S2/S3, 4 sites) through screens:import
+open http://localhost:5173   # edit web/src, the browser updates live; /api and SSE are proxied to Caddy
+```
+
+| Target | What it does |
+|---|---|
+| `make dev` | `compose.yaml` + `compose.dev.yaml`: one API replica, `web` service runs `vite --host` on :5173 |
+| `make web` | Vite on the host instead of the container, proxied to `http://localhost:8080` |
+| `make seed` | idempotent; re-running imports nothing new (deterministic evidence IDs) |
+| `make logs` / `make ps` | api, worker and web logs / service status |
+| `make down` / `make reset` | stop / stop and drop all volumes (database, S3, node_modules) |
+| `make verify` | typecheck, lint, unit + architecture tests of `web/` |
+
+Reviewing candidates in the UI needs the operator token: `grep FP_OPERATOR_TOKENS .env` (part after `operator:`).
+The seed data is synthetic, for layout and interaction work only; real runs come from `firepoint-eo screen`.
+
 ## Wire up data
 
 ```bash

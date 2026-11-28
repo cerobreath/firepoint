@@ -1,0 +1,30 @@
+name: firepoint
+
+services:
+  api:
+    deploy:
+      replicas: 1
+
+  web:
+    image: node:24-slim
+    working_dir: /web
+    init: true
+    environment:
+      FP_API_PROXY: http://caddy:8080
+    command:
+      - sh
+      - -c
+      - |
+        lock_sha=$$(sha256sum package-lock.json | cut -d' ' -f1)
+        if [ "$$(cat node_modules/.lock-sha 2>/dev/null)" != "$$lock_sha" ]; then
+          npm ci --no-audit --no-fund && echo "$$lock_sha" > node_modules/.lock-sha
+        fi
+        exec npx vite --host 0.0.0.0 --port 5173 --strictPort
+    volumes:
+      - ./web:/web
+      - webnode:/web/node_modules
+    ports: ["5173:5173"]
+    depends_on: [caddy]
+
+volumes:
+  webnode:
