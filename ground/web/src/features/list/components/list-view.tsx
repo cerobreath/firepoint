@@ -37,7 +37,7 @@ function TableMessage({ children }: { children: ReactNode }) {
 }
 
 type ListViewProps = {
-  renderDetail: (candidateKey: string) => ReactNode
+  renderDetail: (candidateKey: string, select: (key: string) => void) => ReactNode
 }
 
 export function ListView({ renderDetail }: ListViewProps) {
@@ -167,12 +167,9 @@ export function ListView({ renderDetail }: ListViewProps) {
         </div>
       </section>
       {selectedKey && (
-        <aside
-          aria-label="Detection detail"
-          className="w-[360px] shrink-0 overflow-y-auto border-l border-hairline bg-surface-1"
-        >
-          {renderDetail(selectedKey)}
-        </aside>
+        <div className="h-full shrink-0 border-l border-hairline bg-surface-1">
+          {renderDetail(selectedKey, select)}
+        </div>
       )}
     </div>
   )
