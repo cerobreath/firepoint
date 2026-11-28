@@ -7,10 +7,7 @@ import {
   QueuePanel,
 } from "@/features/queue/components/queue-panel"
 import { useWorkspaceParams } from "@/features/queue/hooks/use-workspace-params"
-import {
-  buildQueueEntries,
-  leadOf,
-} from "@/features/queue/utils/queue-entries"
+import { buildQueueEntries, leadOf } from "@/features/queue/utils/queue-entries"
 import { useSearchQuery } from "@/hooks/use-search-query"
 import { useCandidates } from "@/lib/api/candidates/get-candidates"
 import { useStats } from "@/lib/api/stats/get-stats"
@@ -77,6 +74,8 @@ export default function DashboardRoute() {
       <QueuePanel
         entries={entries}
         isLoading={candidates.isPending}
+        loadFailed={candidates.isError && candidates.data === undefined}
+        onRetry={() => void candidates.refetch()}
         counts={countsOf(stats.data, all)}
         filter={workspace.filter}
         onFilterChange={(filter) => update({ filter })}

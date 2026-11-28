@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { type QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { type ReactNode, useState } from "react"
 
 import { ThemeProvider } from "@/components/theme-provider"
@@ -7,7 +7,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { DEFAULT_COLOR_SCHEME, THEME_STORAGE_KEY } from "@/hooks/use-app-theme"
 import { LiveStreamProvider } from "@/lib/live-stream"
 import { MotionProvider } from "@/lib/motion-provider"
-import { queryConfig } from "@/lib/react-query"
+import { createQueryClient } from "@/lib/react-query"
 
 export function AppProvider({
   children,
@@ -16,9 +16,7 @@ export function AppProvider({
   children: ReactNode
   queryClient?: QueryClient
 }) {
-  const [client] = useState(
-    () => queryClient ?? new QueryClient({ defaultOptions: queryConfig })
-  )
+  const [client] = useState(() => queryClient ?? createQueryClient())
   return (
     <ThemeProvider
       defaultTheme={DEFAULT_COLOR_SCHEME}

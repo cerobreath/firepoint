@@ -24,6 +24,8 @@ export type QueueCounts = Record<QueueFilter, number>
 type QueuePanelProps = {
   entries: QueueEntry[]
   isLoading: boolean
+  loadFailed: boolean
+  onRetry: () => void
   counts: QueueCounts
   filter: QueueFilter
   onFilterChange: (filter: QueueFilter) => void
@@ -75,6 +77,8 @@ function QueueRail({
 export function QueuePanel({
   entries,
   isLoading,
+  loadFailed,
+  onRetry,
   counts,
   filter,
   onFilterChange,
@@ -136,6 +140,8 @@ export function QueuePanel({
           <QueueList
             entries={entries}
             isLoading={isLoading}
+            loadFailed={loadFailed}
+            onRetry={onRetry}
             filter={filter}
             selectedKey={selectedKey}
             onSelect={onSelect}

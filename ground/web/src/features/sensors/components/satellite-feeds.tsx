@@ -14,7 +14,7 @@ import { useDelayedFlag } from "../hooks/use-delayed-flag"
 import { FEED_NAME, FEED_STATE, formatObservedAt } from "../utils/sensor-format"
 
 import { FeedGlyph, StateText } from "./sensor-glyph"
-import { SectionMessage, SensorsSection } from "./sensors-section"
+import { SectionLoadError, SensorsSection } from "./sensors-section"
 
 const HEAD_CLASS =
   "h-auto px-0 pb-2 text-[13px] leading-4 font-normal text-text-2"
@@ -62,8 +62,10 @@ export function SatelliteFeeds() {
 
   return (
     <SensorsSection title="Satellite feeds">
-      {feeds.isError ? (
-        <SectionMessage>Feed status is unavailable.</SectionMessage>
+      {feeds.isError && !feeds.data ? (
+        <SectionLoadError onRetry={() => void feeds.refetch()}>
+          Feed status could not be loaded.
+        </SectionLoadError>
       ) : (
         <Table className="mt-[21px] table-fixed">
           <TableHeader className="[&_tr]:border-hairline">

@@ -1,5 +1,7 @@
 import { type ReactNode, useId } from "react"
 
+import { LoadError } from "@/components/load-error"
+
 type SensorsSectionProps = {
   title: string
   children: ReactNode
@@ -32,5 +34,19 @@ export function SectionDivider() {
 export function SectionMessage({ children }: { children: ReactNode }) {
   return (
     <p className="py-3 text-[15px] leading-[18px] text-text-2">{children}</p>
+  )
+}
+
+export function SectionLoadError({
+  children,
+  onRetry,
+}: {
+  children: ReactNode
+  onRetry: () => void
+}) {
+  return (
+    <LoadError onRetry={onRetry} className="flex-row items-center gap-4 py-3">
+      {children}
+    </LoadError>
   )
 }

@@ -12,7 +12,11 @@ import {
 } from "../utils/sensor-format"
 
 import { GroundNodeGlyph, StateText } from "./sensor-glyph"
-import { SectionMessage, SensorsSection } from "./sensors-section"
+import {
+  SectionLoadError,
+  SectionMessage,
+  SensorsSection,
+} from "./sensors-section"
 
 export const DIAGNOSTICS_PANE_ID = "node-diagnostics"
 
@@ -84,8 +88,10 @@ export function GroundNodes({
   return (
     <SensorsSection title="Ground nodes">
       <div className="mt-[13px] h-px bg-hairline" />
-      {devices.isError && (
-        <SectionMessage>Ground node status is unavailable.</SectionMessage>
+      {devices.isError && !devices.data && (
+        <SectionLoadError onRetry={() => void devices.refetch()}>
+          Ground node status could not be loaded.
+        </SectionLoadError>
       )}
       {devices.data?.length === 0 && (
         <SectionMessage>No ground nodes registered.</SectionMessage>

@@ -1,6 +1,7 @@
 import { m } from "framer-motion"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 
+import { LoadError } from "@/components/load-error"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { QueueFilter } from "@/config/paths"
@@ -39,6 +40,8 @@ const isTypingTarget = (target: EventTarget | null) =>
 type QueueListProps = {
   entries: QueueEntry[]
   isLoading: boolean
+  loadFailed: boolean
+  onRetry: () => void
   filter: QueueFilter
   selectedKey: string | null
   onSelect: (candidateKey: string) => void
@@ -76,6 +79,8 @@ function SkeletonRows() {
 export function QueueList({
   entries,
   isLoading,
+  loadFailed,
+  onRetry,
   filter,
   selectedKey,
   onSelect,
@@ -133,6 +138,12 @@ export function QueueList({
   }, [items, selectedKey, onSelect])
 
   if (entries.length === 0) {
+    if (loadFailed)
+      return (
+        <LoadError onRetry={onRetry} className="px-4 pt-6">
+          Detections could not be loaded.
+        </LoadError>
+      )
     if (isLoading) return showSkeleton ? <SkeletonRows /> : null
     if (query.trim())
       return (

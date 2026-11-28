@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 
+import { LoadError } from "@/components/load-error"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { useReviews } from "@/lib/api/reviews/get-reviews"
@@ -104,8 +105,7 @@ export function AuditLog({
   }
 
   const emptyText = (() => {
-    if (reviews.isPending || rows.length > 0) return null
-    if (reviews.isError) return "The audit log could not be loaded."
+    if (reviews.isPending || reviews.isError || rows.length > 0) return null
     return actions.length || search.trim()
       ? "No entries match these filters"
       : "No entries yet"
@@ -125,6 +125,14 @@ export function AuditLog({
               <Spinner className="size-3" />
               Loading entries
             </span>
+          )}
+          {reviews.isError && rows.length === 0 && (
+            <LoadError
+              onRetry={() => void reviews.refetch()}
+              className="flex-row items-center gap-4 text-[14px] leading-[18px]"
+            >
+              The audit log could not be loaded.
+            </LoadError>
           )}
           {emptyText && (
             <p className="text-[14px] leading-[18px] text-text-1">

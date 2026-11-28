@@ -2,11 +2,13 @@ import { AnimatePresence, m } from "framer-motion"
 import { PanelRightClose, PanelRightOpen } from "lucide-react"
 import type { ReactNode } from "react"
 
+import { LoadError } from "@/components/load-error"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useNow } from "@/hooks/use-now"
 import { useWhoami } from "@/lib/api/auth/get-whoami"
 import { useCandidate } from "@/lib/api/candidates/get-candidate"
+import { isNotFound } from "@/lib/api-error"
 import { DURATION, productive } from "@/lib/motion"
 import type { CandidateDetailProperties } from "@/types/api"
 
@@ -224,7 +226,7 @@ function ExpandedPane({
         <PaneSkeleton />
       </PaneShell>
     )
-  if (candidate.isError)
+  if (isNotFound(candidate.error))
     return (
       <PaneShell onCollapse={onCollapse}>
         <div className="flex flex-col gap-1 px-4 pt-3">
@@ -235,6 +237,17 @@ function ExpandedPane({
             It may have been merged or retired. Pick another detection.
           </p>
         </div>
+      </PaneShell>
+    )
+  if (!candidate.data)
+    return (
+      <PaneShell onCollapse={onCollapse}>
+        <LoadError
+          onRetry={() => void candidate.refetch()}
+          className="px-4 pt-3"
+        >
+          This detection could not be loaded.
+        </LoadError>
       </PaneShell>
     )
   return (
