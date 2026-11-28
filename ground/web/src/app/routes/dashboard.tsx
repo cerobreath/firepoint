@@ -1,106 +1,199 @@
-import { useCallback } from "react"
-import { useSearchParams } from "react-router"
+import { PanelRightClose, PanelRightOpen } from "lucide-react"
+import { useCallback, useEffect, useMemo } from "react"
 
-import { Separator } from "@/components/ui/separator"
-import { type QueueFilter, statusOfFilter } from "@/config/paths"
-import { team } from "@/config/team"
+import { Button } from "@/components/ui/button"
 import { canReview } from "@/features/auth/utils/roles"
 import { CandidateDetail } from "@/features/candidates/components/candidate-detail"
-import { CandidateQueue } from "@/features/candidates/components/candidate-queue"
-import { DeviceStatus } from "@/features/devices/components/device-status"
 import { SituationMap } from "@/features/map/components/situation-map"
-import { StatsSummary } from "@/features/stats/components/stats-summary"
-import { TeamDialog } from "@/features/team/components/team-dialog"
+import {
+  type QueueCounts,
+  QueuePanel,
+} from "@/features/queue/components/queue-panel"
+import { useWorkspaceParams } from "@/features/queue/hooks/use-workspace-params"
+import {
+  buildQueueEntries,
+  formatRank,
+  leadOf,
+} from "@/features/queue/utils/queue-entries"
+import {
+  PANEL_WIDTH_PX,
+  PANEL_WIDTH_TRANSITION_CLASS,
+  RAIL_WIDTH_PX,
+} from "@/features/queue/utils/queue-motion"
+import { useSearchQuery } from "@/hooks/use-search-query"
 import { useWhoami } from "@/lib/api/auth/get-whoami"
+import { useCandidate } from "@/lib/api/candidates/get-candidate"
 import { useCandidates } from "@/lib/api/candidates/get-candidates"
+import { useStats } from "@/lib/api/stats/get-stats"
 import { useSurface } from "@/lib/api/surface/get-surface"
+import { cn } from "@/lib/utils"
+import type { Candidate, Stats } from "@/types/api"
 
-const FILTERS: QueueFilter[] = [
-  "pending_review",
-  "all",
-  "confirmed",
-  "rejected",
-]
+type DetailColumnProps = {
+  candidateKey: string | null
+  collapsed: boolean
+  onCollapsedChange: (collapsed: boolean) => void
+  onSelectCandidate: (key: string) => void
+}
+
+const railButtonClass =
+  "size-6 rounded-xs border-hairline bg-transparent text-text-2 dark:bg-transparent"
+
+function LegacyDetailColumn({
+  candidateKey,
+  collapsed,
+  onCollapsedChange,
+}: DetailColumnProps) {
+  const whoami = useWhoami()
+  const candidate = useCandidate({
+    candidateKey: candidateKey ?? "",
+    queryConfig: { enabled: !!candidateKey },
+  })
+  const showRail = collapsed || !candidateKey
+  const rank = candidate.data?.properties.rank
+  return (
+    <aside
+      aria-label="Detection detail"
+      style={{ width: showRail ? RAIL_WIDTH_PX : PANEL_WIDTH_PX }}
+      className={cn(
+        "flex h-full shrink-0 flex-col overflow-hidden border-l border-hairline bg-surface-1",
+        PANEL_WIDTH_TRANSITION_CLASS
+      )}
+    >
+      {showRail ? (
+        <div className="flex flex-col items-center gap-2 pt-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon-xs"
+            onClick={() => onCollapsedChange(false)}
+            disabled={!candidateKey}
+            aria-label="Expand detail"
+            className={railButtonClass}
+          >
+            <PanelRightOpen className="size-3.5" />
+          </Button>
+          {rank !== undefined && (
+            <span className="text-[13px] leading-4 text-text-2 tabular-nums">
+              {formatRank(rank)}
+            </span>
+          )}
+        </div>
+      ) : (
+        <div className="flex min-h-0 w-[360px] flex-1 flex-col">
+          <div className="flex h-12 shrink-0 items-center justify-end px-4">
+            <Button
+              type="button"
+              variant="outline"
+              size="icon-xs"
+              onClick={() => onCollapsedChange(true)}
+              aria-label="Collapse detail"
+              className={railButtonClass}
+            >
+              <PanelRightClose className="size-3.5" />
+            </Button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {candidateKey && (
+              <CandidateDetail
+                candidateKey={candidateKey}
+                canReview={canReview(whoami.data)}
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </aside>
+  )
+}
+
+const countsOf = (
+  stats: Stats | undefined,
+  candidates: Candidate[]
+): QueueCounts => {
+  if (stats)
+    return {
+      pending_review: stats.pending,
+      all: stats.candidates,
+      confirmed: stats.confirmed,
+      rejected: stats.rejected,
+    }
+  const count = (status: Candidate["properties"]["status"]) =>
+    candidates.filter((c) => c.properties.status === status).length
+  return {
+    pending_review: count("pending_review"),
+    all: candidates.length,
+    confirmed: count("confirmed"),
+    rejected: count("rejected"),
+  }
+}
+
+const NO_CANDIDATES: Candidate[] = []
 
 export default function DashboardRoute() {
-  const [params, setParams] = useSearchParams()
-  const raw = params.get("filter")
-  const filter: QueueFilter = FILTERS.includes(raw as QueueFilter)
-    ? (raw as QueueFilter)
-    : "pending_review"
-  const selected = params.get("candidate")
-
-  const candidates = useCandidates({ status: statusOfFilter(filter) })
+  const [workspace, update] = useWorkspaceParams()
+  const [query, setQuery] = useSearchQuery()
+  const candidates = useCandidates()
+  const stats = useStats()
   const surface = useSurface()
-  const whoami = useWhoami()
 
-  const update = useCallback(
-    (next: { filter?: QueueFilter; candidate?: string | null }) =>
-      setParams(
-        (prev) => {
-          const p = new URLSearchParams(prev)
-          if (next.filter !== undefined) {
-            if (next.filter === "pending_review") p.delete("filter")
-            else p.set("filter", next.filter)
-          }
-          if (next.candidate !== undefined) {
-            if (next.candidate) p.set("candidate", next.candidate)
-            else p.delete("candidate")
-          }
-          return p
-        },
-        { replace: true }
-      ),
-    [setParams]
+  const all = candidates.data?.features ?? NO_CANDIDATES
+  const entries = useMemo(
+    () =>
+      buildQueueEntries(all, {
+        filter: workspace.filter,
+        sort: workspace.sort,
+        query,
+      }),
+    [all, workspace.filter, workspace.sort, query]
+  )
+  const firstKey = entries.length > 0 ? leadOf(entries[0]).id : null
+
+  useEffect(() => {
+    if (!workspace.candidate && firstKey) update({ candidate: firstKey })
+  }, [workspace.candidate, firstKey, update])
+
+  const select = useCallback(
+    (candidate: string) => update({ candidate }),
+    [update]
+  )
+  const open = useCallback(
+    (candidate: string) => update({ candidate, paneCollapsed: false }),
+    [update]
   )
 
   return (
-    <div className="flex h-full flex-col bg-background text-foreground">
-      <div className="flex h-10 shrink-0 items-center gap-4 border-b border-hairline px-4">
-        <span className="hidden text-sm whitespace-nowrap text-muted-foreground lg:inline">
-          {team.name}
-        </span>
-        <Separator orientation="vertical" className="h-5" />
-        <div className="hidden min-w-0 flex-1 md:block">
-          <StatsSummary />
-        </div>
-        <div className="ml-auto flex items-center gap-3">
-          <div className="hidden md:block">
-            <DeviceStatus />
-          </div>
-          <TeamDialog />
-        </div>
-      </div>
-
-      <main className="grid min-h-0 flex-1 grid-rows-[1fr_1fr] md:grid-cols-[1fr_440px] md:grid-rows-1">
-        <section className="relative min-h-0" aria-label="Map">
-          <SituationMap
-            candidates={candidates.data}
-            surface={surface.data}
-            selectedKey={selected}
-            onSelect={(key) => update({ candidate: key })}
-          />
-        </section>
-        <aside
-          className="flex min-h-0 flex-col border-t md:border-t-0 md:border-l"
-          aria-label="Queue"
-        >
-          <CandidateQueue
-            filter={filter}
-            selectedKey={selected}
-            onFilterChange={(f) => update({ filter: f, candidate: null })}
-            onSelect={(key) => update({ candidate: key })}
-          />
-          {selected && (
-            <div className="max-h-[60%] min-h-0 overflow-y-auto border-t">
-              <CandidateDetail
-                candidateKey={selected}
-                canReview={canReview(whoami.data)}
-              />
-            </div>
-          )}
-        </aside>
-      </main>
+    <div className="flex h-full min-h-0 bg-surface-0 text-text-1">
+      <QueuePanel
+        entries={entries}
+        isLoading={candidates.isPending}
+        counts={countsOf(stats.data, all)}
+        filter={workspace.filter}
+        onFilterChange={(filter) => update({ filter })}
+        sort={workspace.sort}
+        onSortChange={(sort) => update({ sort })}
+        selectedKey={workspace.candidate}
+        onSelect={select}
+        onOpen={open}
+        query={query}
+        onClearQuery={() => setQuery("")}
+        collapsed={workspace.queueCollapsed}
+        onCollapsedChange={(queueCollapsed) => update({ queueCollapsed })}
+      />
+      <section aria-label="Map" className="relative min-w-0 flex-1">
+        <SituationMap
+          candidates={candidates.data?.features}
+          surface={surface.data}
+          selectedKey={workspace.candidate}
+          onSelect={open}
+        />
+      </section>
+      <LegacyDetailColumn
+        candidateKey={workspace.candidate}
+        collapsed={workspace.paneCollapsed}
+        onCollapsedChange={(paneCollapsed) => update({ paneCollapsed })}
+        onSelectCandidate={select}
+      />
     </div>
   )
 }
