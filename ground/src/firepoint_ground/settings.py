@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import uuid
 from functools import lru_cache
 from typing import Literal
@@ -104,13 +105,13 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _check_entra(self) -> Settings:
-        if self.dev_insecure_cookies and not _is_plain_http_localhost(self.public_origin):
-            raise ValueError("FP_DEV_INSECURE_COOKIES is only allowed with FP_PUBLIC_ORIGIN=http://localhost[:port]")
+        if self.dev_insecure_cookies and not _is_plain_http_dev_host(self.public_origin):
+            raise ValueError("FP_DEV_INSECURE_COOKIES is only allowed with FP_PUBLIC_ORIGIN=http://localhost[:port] or a private LAN IP")
         if self.entra_mock:
             if self.entra_enabled:
                 raise ValueError("FP_ENTRA_MOCK cannot be combined with a real Entra tenant")
             if not self.dev_insecure_cookies:
-                raise ValueError("FP_ENTRA_MOCK needs FP_DEV_INSECURE_COOKIES=true and FP_PUBLIC_ORIGIN=http://localhost[:port]")
+                raise ValueError("FP_ENTRA_MOCK needs FP_DEV_INSECURE_COOKIES=true and FP_PUBLIC_ORIGIN=http://localhost[:port] or a private LAN IP")
         if not self.entra_enabled:
             if self.entra_tenant_id or self.entra_client_id:
                 raise ValueError("set both FP_ENTRA_TENANT_ID and FP_ENTRA_CLIENT_ID, or neither")
@@ -136,7 +137,7 @@ class Settings(BaseSettings):
         if self.public_origin.endswith((":443", ":80")):
             raise ValueError("FP_PUBLIC_ORIGIN must omit the default port: browsers send Origin without it")
         if not self.public_origin.startswith("https://") and not self.dev_insecure_cookies:
-            raise ValueError("FP_PUBLIC_ORIGIN must be https (or http://localhost with FP_DEV_INSECURE_COOKIES=true)")
+            raise ValueError("FP_PUBLIC_ORIGIN must be https (or http://localhost or a private LAN IP with FP_DEV_INSECURE_COOKIES=true)")
         if _origin_of(self.entra_redirect_uri).lower() != self.public_origin:
             raise ValueError("FP_ENTRA_REDIRECT_URI must be on FP_PUBLIC_ORIGIN, or the login cookie never reaches the callback")
         if not self.entra_authority.startswith("https://"):
@@ -177,9 +178,16 @@ def _origin_of(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def _is_plain_http_localhost(origin: str) -> bool:
+def _is_plain_http_dev_host(origin: str) -> bool:
     parts = urlsplit(origin)
-    return parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1", "::1"}
+    if parts.scheme != "http" or parts.hostname is None:
+        return False
+    if parts.hostname == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(parts.hostname).is_private
+    except ValueError:
+        return False
 
 
 @lru_cache
