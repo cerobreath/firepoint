@@ -47,7 +47,7 @@ describe("query options hit the documented endpoints", () => {
   it("candidates: status, bbox and limit", async () => {
     respond("/api/v1/candidates", {
       type: "FeatureCollection",
-      schema_version: 1,
+      schema_version: "1.0",
       features: [candidate],
     })
     const data = await createTestQueryClient().fetchQuery(
@@ -63,7 +63,7 @@ describe("query options hit the documented endpoints", () => {
       bbox: "30.7,50.2,31.5,50.7",
       limit: "20",
     })
-    expect(data.schema_version).toBe(1)
+    expect(data.schema_version).toBe("1.0")
   })
 
   it("candidates without a status asks for every status", async () => {
