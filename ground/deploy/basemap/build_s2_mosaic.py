@@ -105,7 +105,7 @@ class MosaicReader:
             for paths, footprint in zip(self._paths, self._footprints, strict=True):
                 if not self._intersects(bounds, footprint):
                     continue
-                layers = [self._read(paths[band], bounds) for band in RGB_BANDS]
+                layers = [self._read(paths[band], bounds, zoom) for band in RGB_BANDS]
                 valid = (layers[0] > 0) & ~filled
                 for i, layer in enumerate(layers):
                     rgb[i][valid] = layer[valid]
@@ -128,12 +128,24 @@ class MosaicReader:
         return not (bounds[2] < x0 or bounds[0] > x1 or bounds[3] < y0 or bounds[1] > y1)
 
     @staticmethod
-    def _read(path: str, bounds: tuple[float, float, float, float]) -> np.ndarray:
+    def _read(path: str, bounds: tuple[float, float, float, float], zoom: int) -> np.ndarray:
         tile_transform = from_bounds(*bounds, TILE_PX, TILE_PX)
-        with rasterio.open(path) as src, WarpedVRT(
+        with rasterio.open(path) as probe:
+            level = _overview_level(probe.overviews(1), probe.res[0], _ground_metres_per_pixel(bounds, zoom))
+        with rasterio.open(path, overview_level=level) if level is not None else rasterio.open(path) as src, WarpedVRT(
             src, crs="EPSG:3857", transform=tile_transform, width=TILE_PX, height=TILE_PX, resampling=Resampling.average, nodata=0
         ) as vrt:
             return vrt.read(1).astype(np.float32)
+
+
+def _ground_metres_per_pixel(bounds: tuple[float, float, float, float], zoom: int) -> float:
+    centre_lat = math.degrees(math.atan(math.sinh((bounds[1] + bounds[3]) / 2 / WEB_MERCATOR_HALF * math.pi)))
+    return 2 * WEB_MERCATOR_HALF / 2**zoom / TILE_PX * math.cos(math.radians(centre_lat))
+
+
+def _overview_level(factors: list[int], native_m: float, wanted_m: float) -> int | None:
+    usable = [i for i, factor in enumerate(factors) if native_m * factor <= wanted_m]
+    return usable[-1] if usable else None
 
 
 def _to_3857(lon: float, lat: float) -> tuple[float, float]:
