@@ -140,7 +140,6 @@ export function SituationMap({
   const [cursor, setCursor] = useState<Position | null>(null)
   const [basemap, setBasemap] = useState<Basemap>("satellite")
   const [showHeat, setShowHeat] = useState(true)
-  const [legendVisible, setLegendVisible] = useState(true)
   const [format, setFormat] = useState<CoordinateFormat>("DD")
   const reduceMotion = useShouldReduceMotion()
   const { theme } = useAppTheme()
@@ -474,19 +473,15 @@ export function SituationMap({
           onShowMyLocation={showMyLocation}
           myLocationShown={!!ownPosition}
           locating={locating}
-          legendVisible={legendVisible}
-          onLegendVisibleChange={setLegendVisible}
         />
       </div>
       <div
         data-testid="map-bottom-right"
         className="pointer-events-none absolute right-4 bottom-7 left-4 flex flex-col items-end gap-2"
       >
-        {legendVisible && (
-          <div className="pointer-events-auto">
-            <MapLegend resolution={heatResolution} showHeat={showHeat} />
-          </div>
-        )}
+        <div className="pointer-events-auto">
+          <MapLegend resolution={heatResolution} showHeat={showHeat} />
+        </div>
         <p className="h-[18px] max-w-full truncate bg-surface-0 px-1.5 py-0.5 text-[13px] leading-[14px] text-text-2">
           {BASEMAP_ATTRIBUTION[basemap]}
         </p>

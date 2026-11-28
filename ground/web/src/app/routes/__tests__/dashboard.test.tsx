@@ -291,8 +291,7 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     await waitFor(() => expect(locate).toBeEnabled())
     await userEvent.click(locate)
     expect(mapCalls.some((c) => c.method === "easeTo")).toBe(true)
-    await userEvent.click(screen.getByRole("button", { name: "Legend" }))
-    expect(screen.queryByRole("region", { name: "Map legend" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Legend" })).toBeNull()
   })
 
   it("centres on the operator's own position and marks it", async () => {
