@@ -541,4 +541,13 @@ describe("DetailPane: collapsed rail", () => {
     )
     expect(onCollapsedChange).toHaveBeenCalledWith(true)
   })
+
+  it("puts the collapse button on the map-facing left edge before the rank", async () => {
+    renderPane(1)
+    await screen.findByRole("heading", { name: "Energy site A (synthetic)" })
+    const collapse = screen.getByRole("button", { name: "Collapse detail" })
+    const rank = screen.getByText("#01")
+    expect(collapse.parentElement).toBe(rank.parentElement)
+    expect(collapse.parentElement?.firstElementChild).toBe(collapse)
+  })
 })

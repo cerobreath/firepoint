@@ -84,7 +84,7 @@ function PaneShell({
       className="flex h-full w-[360px] shrink-0 flex-col border-l border-hairline bg-surface-1 text-text-1"
     >
       {onCollapse && (
-        <div className="flex justify-end px-4 pt-3">
+        <div className="flex justify-start px-4 pt-3">
           <Button
             variant="ghost"
             size="icon-xs"

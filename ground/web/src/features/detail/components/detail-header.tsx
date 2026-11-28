@@ -24,10 +24,7 @@ export function DetailHeader({
   const sentences = rationaleSentences(candidate)
   return (
     <header className="flex flex-col gap-2 border-b border-hairline px-4 pt-3 pb-4">
-      <div className="flex items-center justify-between">
-        <span className="text-[13px] leading-[18px] text-text-2">
-          {formatRank(candidate.rank)}
-        </span>
+      <div className="flex items-center gap-2">
         <Button
           variant="ghost"
           size="icon-xs"
@@ -37,6 +34,9 @@ export function DetailHeader({
         >
           <PanelRightClose className="size-3.5" strokeWidth={1.25} />
         </Button>
+        <span className="text-[13px] leading-[18px] text-text-2">
+          {formatRank(candidate.rank)}
+        </span>
       </div>
       <h2 className="text-[21px] leading-[27px] font-bold text-text-1">
         {candidateTitle(candidate)}
