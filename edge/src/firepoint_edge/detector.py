@@ -55,6 +55,7 @@ class FrameResult:
     agc_shock: bool
     stats: dict = field(default_factory=dict)
     camera_shift: float = 0.0
+    camera_dxdy: tuple[float, float] = (0.0, 0.0)
 
 
 class ThermalDetector:
@@ -113,11 +114,13 @@ class ThermalDetector:
             self._win = cv2.createHanningWindow(cur.shape[::-1], cv2.CV_32F)
             self._prev = None
         cam_shift = 0.0
+        cam_dxdy = (0.0, 0.0)
         if self._prev is not None:
             (dx, dy), _resp = cv2.phaseCorrelate(self._prev, cur, self._win)
             shift = float(np.hypot(dx, dy)) / sc
             if shift > self.p.cam_shift_px and _global_shift_support(self._prev, cur, dx, dy) >= self.p.cam_tile_support:
                 cam_shift = shift
+                cam_dxdy = (dx / sc, dy / sc)
         self._prev = cur
         comp, gain, offset = self._compensate(frame)
 
@@ -173,7 +176,7 @@ class ThermalDetector:
         self._n += 1
         self._fg = cv2.dilate(mask, self._k_close) > 0 if not shock else self._fg
         stats = {"median": med, "mad": mad, "fg_frac": float(mask.mean()), "scene_regions": scene_regions}
-        return FrameResult(blobs, gain, offset, bool(shock), stats, cam_shift)
+        return FrameResult(blobs, gain, offset, bool(shock), stats, cam_shift, cam_dxdy)
 
     def _static_hotspots(self, comp: np.ndarray, z_frame: np.ndarray, tophat: np.ndarray, mad: float) -> tuple[np.ndarray, np.ndarray, int]:
         p = self.p

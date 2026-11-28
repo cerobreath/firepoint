@@ -25,6 +25,10 @@ def overlap_of_smaller(a: tuple[int, int, int, int], b: tuple[int, int, int, int
     return ix * iy / max(min(a[2] * a[3], b[2] * b[3]), 1)
 
 
+def shift_box(b: tuple[int, int, int, int], dx: int, dy: int) -> tuple[int, int, int, int]:
+    return (b[0] + dx, b[1] + dy, b[2], b[3])
+
+
 def centre(b: tuple[int, int, int, int]) -> tuple[float, float]:
     return (b[0] + b[2] / 2, b[1] + b[3] / 2)
 
@@ -142,6 +146,12 @@ class Tracker:
                     self._ended.append(tr)
                 del self.tracks[tid]
         return confirmed, ended
+
+    def shift(self, dx: int, dy: int) -> None:
+        for tr in [*self.tracks.values(), *self._ended]:
+            tr.bbox = shift_box(tr.bbox, dx, dy)
+            tr.peak_bbox = shift_box(tr.peak_bbox, dx, dy)
+            tr.hist = deque((h._replace(cx=h.cx + dx, cy=h.cy + dy) for h in tr.hist), maxlen=tr.hist.maxlen)
 
     def is_revivable(self, track_id: int) -> bool:
         return any(tr.track_id == track_id for tr in self._ended)

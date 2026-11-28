@@ -84,6 +84,7 @@ class EdgeConfig:
     reflection_corr: float = 0.8
     reflection_wait_s: float = 2.0
     settle_s: float = 2.0
+    camera_reset_px: float = 32.0
     min_alert_z: float = 5.0
     weak_rearm_s: float = 1.0
     ignore_zones: tuple = ()
@@ -127,6 +128,7 @@ def load(path: Path) -> EdgeConfig:
         "min_alert_z",
         "weak_rearm_s",
         "settle_s",
+        "camera_reset_px",
         "provenance_s",
         "imprint_max_contrast_ratio",
         "standing_mover_max_contrast_ratio",
@@ -162,6 +164,7 @@ def load(path: Path) -> EdgeConfig:
         min_alert_z=float(raw.get("min_alert_z", 5.0)),
         weak_rearm_s=float(raw.get("weak_rearm_s", 1.0)),
         settle_s=float(raw.get("settle_s", 2.0)),
+        camera_reset_px=float(raw.get("camera_reset_px", 32.0)),
         provenance_s=float(raw.get("provenance_s", 120.0)),
         imprint_max_contrast_ratio=float(raw.get("imprint_max_contrast_ratio", 0.8)),
         standing_mover_max_contrast_ratio=float(raw.get("standing_mover_max_contrast_ratio", 1.1)),

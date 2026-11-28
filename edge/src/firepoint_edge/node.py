@@ -23,7 +23,7 @@ from .locate import Locator, Placement
 from .pose import MavlinkPoseSource, PoseBuffer, PoseLog, load_pose_log
 from .store import Outbox
 from .sync import Syncer
-from .tracker import Track, Tracker, overlap_of_smaller
+from .tracker import Track, Tracker, overlap_of_smaller, shift_box
 
 log = logging.getLogger(__name__)
 
@@ -211,6 +211,7 @@ class EdgeNode:
         self.weak_watch: dict[int, Track] = {}
         self.settle_until = 0.0
         self.camera_moves = 0
+        self.camera_travel: tuple[float, float] | None = None
         drone = cfg.platform.kind == "drone"
         self.poses = PoseBuffer(max_gap_s=cfg.platform.max_pose_gap_s) if drone else None
         self.locator = Locator(cfg, self.poses)
@@ -280,17 +281,14 @@ class EdgeNode:
                 self.camera_moves += 1
                 log.info("camera moved (%.1f px): alerts paused, scene model reset", res.camera_shift)
             self.settle_until = t_mono + self.cfg.settle_s
+            tx, ty = self.camera_travel or (0.0, 0.0)
+            self.camera_travel = (tx + res.camera_dxdy[0], ty + res.camera_dxdy[1])
         if t_mono < self.settle_until:
             self.det.reset_background()
-            self.trk = Tracker(self.cfg.tracker)
-            self.pending.clear()
-            self.weak_watch.clear()
-            self.mover_identities.clear()
-            self.merged_movers.clear()
-            self.regions.clear()
-            self.occupancy.clear()
             self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
             return []
+        if self.camera_travel is not None:
+            self._settle_camera_move()
         blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
         confirmed, _ended = self.trk.update(blobs, t_mono)
         self._inherit_mover_identities(t_mono)
@@ -358,6 +356,27 @@ class EdgeNode:
             if ok:
                 with self._plock:
                     self._preview = jpg.tobytes()
+
+    def _settle_camera_move(self) -> None:
+        dx, dy = self.camera_travel
+        self.camera_travel = None
+        travel = math.hypot(dx, dy)
+        if travel > self.cfg.camera_reset_px:
+            log.info("camera settled %.0f px away: new view, tracks and alert regions reset", travel)
+            self.trk = Tracker(self.cfg.tracker)
+            self.pending.clear()
+            self.weak_watch.clear()
+            self.mover_identities.clear()
+            self.merged_movers.clear()
+            self.regions.clear()
+            self.occupancy.clear()
+            return
+        sx, sy = round(dx), round(dy)
+        log.info("camera settled %.0f px away: tracks and alert regions shifted by (%d, %d) and kept", travel, sx, sy)
+        self.trk.shift(sx, sy)
+        for region in self.regions:
+            region[0] = shift_box(region[0], sx, sy)
+        self.occupancy = [o._replace(bbox=shift_box(o.bbox, sx, sy)) for o in self.occupancy]
 
     def _inherit_mover_identities(self, t_mono: float) -> None:
         self.mover_identities = {tid: n for tid, n in self.mover_identities.items() if n and (tid in self.trk.tracks or self.trk.is_revivable(tid))}

@@ -34,8 +34,10 @@ and DDE sharpens edges (intel `f272add2`). Pixel values are not temperatures. Th
 3. Warm movers: per-pixel EMA background with selective update (foreground does not leak into the model).
 4. Blob merge: touching (gap <= 12 px) or nested blobs are one object (body + feet).
 5. Camera ego-motion: phase correlation, accepted only if the shift explains most tiles of the frame
-   (a large moving person is not a camera move); alerts pause, the scene model resets, and the record of
-   where people stood (provenance rule) is cleared, since its pixel coordinates belong to the old view.
+   (a large moving person is not a camera move); alerts pause and the background model resets. Once the
+   camera has been still for 2 s, a net displacement up to 32 px (a shake or a bump) keeps tracks, alert
+   cooldown regions and the record of where people stood, shifted by that displacement, so nothing
+   re-alerts. A larger move is a new view: all of them are reset and objects in view alert again.
 6. Tracker: IoU with a size gate (no identity switch onto a smaller imprint), N-of-M confirmation,
    re-identification within 3 s gated on similar size and peak contrast (a new object appearing where a
    track ended gets its own track), 60 s alert cooldown per image region, operator ignore zones.

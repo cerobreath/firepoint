@@ -509,3 +509,41 @@ def test_person_positions_from_before_a_camera_pan_do_not_suppress_new_hotspots(
     assert node.camera_moves == 1
     hotspot = [a for a in alerts if a.attrs["verified"] != "moving" and abs(a.attrs["bbox_xywh"][0] - 300) <= 6]
     assert len(hotspot) == 1, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
+
+
+def test_camera_shakes_do_not_re_alert_a_static_hotspot(tmp_path):
+    import cv2
+
+    rng = np.random.default_rng(47)
+    texture = cv2.GaussianBlur(rng.normal(0, 150, (H, W)).astype(np.float32), (0, 0), 4)
+    shaken = {j + k for j in (60, 120, 180, 240) for k in range(3)}
+    frames = []
+    for i in range(300):
+        f = np.clip(scene(rng).astype(np.float32) + texture, 0, 255).astype(np.uint8)
+        f[200:230, 300:330] = 235
+        if i in shaken:
+            f = np.roll(f, 5, axis=1)
+        frames.append(f)
+    node, alerts = _run_node(tmp_path, frames)
+    assert node.camera_moves >= 3
+    locations = [(round(a.attrs["bbox_xywh"][0] / 20), round(a.attrs["bbox_xywh"][1] / 20)) for a in alerts]
+    assert len(locations) == len(set(locations)), [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
+    assert (15, 10) in locations and all(a.attrs["verified"].startswith("static") for a in alerts)
+
+
+def test_camera_bumped_to_a_new_rest_position_keeps_alert_regions(tmp_path):
+    import cv2
+
+    rng = np.random.default_rng(48)
+    texture = cv2.GaussianBlur(rng.normal(0, 150, (H, W)).astype(np.float32), (0, 0), 4)
+    frames = []
+    for i in range(200):
+        f = np.clip(scene(rng).astype(np.float32) + texture, 0, 255).astype(np.uint8)
+        f[200:230, 300:330] = 235
+        if i >= 80:
+            f = np.roll(f, 6 * min(i - 79, 2), axis=1)
+        frames.append(f)
+    _node, before_bump = _run_node(tmp_path / "before", frames[:80])
+    node, alerts = _run_node(tmp_path / "all", frames)
+    assert node.camera_moves == 1 and before_bump
+    assert len(alerts) == len(before_bump), [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
