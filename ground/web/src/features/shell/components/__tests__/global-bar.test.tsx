@@ -371,3 +371,19 @@ describe("global-bar fit", () => {
     expect(search).toHaveAttribute("placeholder", "ID, place or MGRS")
   })
 })
+
+describe("global-search", () => {
+  it("keeps every typed character and mirrors the query in the url", async () => {
+    const { router } = renderApp("/list")
+    const search = await screen.findByRole("searchbox", {
+      name: "Search by ID, place or MGRS",
+    })
+    await userEvent.type(search, "Site B (synthetic)")
+    expect(search).toHaveValue("Site B (synthetic)")
+    await waitFor(() =>
+      expect(new URLSearchParams(router.state.location.search).get("q")).toBe(
+        "Site B (synthetic)"
+      )
+    )
+  })
+})

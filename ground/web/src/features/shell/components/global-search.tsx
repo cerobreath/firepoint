@@ -1,5 +1,5 @@
 import { Search } from "lucide-react"
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
@@ -19,6 +19,9 @@ const isTypingTarget = (target: EventTarget | null) =>
 
 export function GlobalSearch() {
   const [query, setQuery] = useSearchQuery()
+  const [draft, setDraft] = useState(query)
+  const [editing, setEditing] = useState(false)
+  if (!editing && query !== draft) setDraft(query)
   const input = useRef<HTMLInputElement>(null)
   const field = useRef<HTMLElement>(null)
   const narrow = useIsNarrowerThan(field, FULL_PLACEHOLDER_MIN_WIDTH_PX)
@@ -43,8 +46,13 @@ export function GlobalSearch() {
       <Input
         ref={input}
         type="search"
-        value={query}
-        onChange={(event) => setQuery(event.target.value)}
+        value={draft}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          setQuery(event.target.value)
+        }}
+        onFocus={() => setEditing(true)}
+        onBlur={() => setEditing(false)}
         onKeyDown={(event) => {
           if (event.key === "Escape") event.currentTarget.blur()
         }}

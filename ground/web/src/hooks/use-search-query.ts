@@ -9,8 +9,8 @@ export function useSearchQuery() {
   const setQuery = useCallback(
     (next: string) =>
       setParams(
-        (previous) => {
-          const updated = new URLSearchParams(previous)
+        () => {
+          const updated = new URLSearchParams(window.location.search)
           if (next) updated.set(SEARCH_PARAM, next)
           else updated.delete(SEARCH_PARAM)
           return updated
