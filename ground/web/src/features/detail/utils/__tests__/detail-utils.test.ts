@@ -7,11 +7,15 @@ import {
 
 import { formatPosition, formatUncertainty } from "../coordinates"
 import {
+  cropDescription,
   evidenceValue,
   groundMeasures,
   groundVerdict,
   groupGroundEvidence,
   kindLabel,
+  positionSource,
+  relativeContrast,
+  relativeContrastNote,
 } from "../evidence-format"
 import { rationaleSentences } from "../rationale"
 import {
@@ -136,6 +140,59 @@ describe("evidence formatting", () => {
     expect(groundVerdict(thermal)).toBe("Hotspot · Static")
     expect(groundMeasures(thermal)).toBe("42 s · 6 hits")
     expect(groundVerdict(createThermalEvidence({ attrs: {} }))).toBeNull()
+  })
+
+  it("says ground contrast is relative, never a temperature", () => {
+    const thermal = createThermalEvidence({
+      magnitude: 5.84,
+      attrs: {
+        relative_only: true,
+        note: "non-radiometric camera: z = contrast above scene, not temperature",
+      },
+    })
+    expect(relativeContrast(thermal)).toBe(
+      "contrast 5.8σ above scene (relative, not °C)"
+    )
+    expect(evidenceValue(thermal)).toBe("5.8σ relative contrast")
+    expect(cropDescription(thermal)).toBe("5.8σ relative contrast")
+    expect(relativeContrastNote(thermal)).toBe(
+      "non-radiometric camera: z = contrast above scene, not temperature"
+    )
+    expect(relativeContrastNote(createThermalEvidence({ attrs: {} }))).toBe(
+      "non-radiometric camera: z = contrast above scene, not temperature"
+    )
+    expect(
+      evidenceValue(
+        createEvidence({
+          kind: "thermal_anomaly",
+          sensor: "sentinel-2",
+          magnitude: 3,
+          magnitude_unit: "z",
+          attrs: { relative_only: true },
+        })
+      )
+    ).toBe("3.0σ relative contrast")
+  })
+
+  it("names where a ground position came from", () => {
+    const withSource = (source: string, extra: Record<string, unknown> = {}) =>
+      positionSource(
+        createThermalEvidence({ attrs: { position_source: source, ...extra } })
+      )
+    expect(
+      withSource("fixed-site", { site_name: "Kyiv rooftop mast" })
+    ).toEqual({ label: "Fixed site (entered)", siteName: "Kyiv rooftop mast" })
+    expect(withSource("gnss")).toEqual({ label: "GNSS", siteName: null })
+    expect(withSource("galileo-osnma")?.label).toBe("Galileo OSNMA")
+    expect(withSource("drone-projected")?.label).toBe("Drone, projected")
+    expect(
+      withSource("launch-site", { geo: { site_name: "Field launch" } })
+    ).toEqual({ label: "Launch site", siteName: "Field launch" })
+    expect(withSource("site+bearing")?.label).toBe("site+bearing")
+    expect(positionSource(createThermalEvidence({ attrs: {} }))).toBeNull()
+    expect(
+      positionSource(createEvidence({ attrs: { position_source: "gnss" } }))
+    ).toBeNull()
   })
 
   it("groups repeated alerts of one node under the latest", () => {
