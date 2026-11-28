@@ -1,7 +1,6 @@
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { getOperatorToken } from "@/lib/auth"
 import { assignLocation } from "@/lib/navigation"
 import { db, resetDb } from "@/testing/mocks/handlers"
 import { renderApp, screen, waitFor, within } from "@/testing/test-utils"
@@ -19,7 +18,7 @@ beforeEach(() => {
 const microsoftLink = () =>
   screen.findByRole("link", { name: "Sign in with Microsoft" })
 
-describe("sign-in route (require-auth, sign-in-actions, microsoft-sign-in-button, access-token-form, sign-in-hero)", () => {
+describe("sign-in route (require-auth, sign-in-actions, microsoft-sign-in-button, sign-in-hero)", () => {
   it("renders the design copy", async () => {
     renderApp("/sign-in", { as: "nobody" })
     expect(
@@ -135,40 +134,14 @@ describe("sign-in route (require-auth, sign-in-actions, microsoft-sign-in-button
     await waitFor(() => expect(router.state.location.pathname).toBe("/"))
   })
 
-  it("keeps the access token behind a secondary link while Entra is on", async () => {
+  it("offers Microsoft as the only way in, with no access token form", async () => {
+    db.entra = false
     renderApp("/sign-in", { as: "nobody" })
     await microsoftLink()
     expect(screen.queryByLabelText("Access token")).not.toBeInTheDocument()
-    await userEvent.click(
-      screen.getByRole("button", { name: "Use access token" })
-    )
-    expect(screen.getByLabelText("Access token")).toBeInTheDocument()
-  })
-
-  it("access-token-form is the only way in when Entra is off", async () => {
-    db.entra = false
-    const { router } = renderApp(
-      `/sign-in?return_to=${encodeURIComponent("/?filter=all")}`,
-      { as: "nobody" }
-    )
-    const input = await screen.findByLabelText("Access token")
     expect(
-      screen.queryByRole("link", { name: "Sign in with Microsoft" })
+      screen.queryByRole("button", { name: "Use access token" })
     ).not.toBeInTheDocument()
-
-    await userEvent.type(input, "definitely-not-a-valid-token")
-    await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
-    expect(
-      await screen.findByText("Token rejected by the ground station.")
-    ).toBeInTheDocument()
-    expect(getOperatorToken()).toBeNull()
-
-    await userEvent.clear(input)
-    await userEvent.type(input, db.operatorToken)
-    await userEvent.click(screen.getByRole("button", { name: "Sign in" }))
-    await waitFor(() => expect(router.state.location.pathname).toBe("/"))
-    expect(router.state.location.search).toBe("?filter=all")
-    expect(getOperatorToken()).toBe(db.operatorToken)
   })
 })
 

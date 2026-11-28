@@ -1,4 +1,4 @@
-import { Navigate, useNavigate, useSearchParams } from "react-router"
+import { Navigate, useSearchParams } from "react-router"
 
 import brandMark from "@/assets/sign-in/emergencysky-mark.svg"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -14,7 +14,6 @@ const ENTER =
 
 export default function SignInRoute() {
   const [params] = useSearchParams()
-  const navigate = useNavigate()
   const whoami = useWhoami()
   const returnTo =
     safeReturnTo(params.get("return_to")) ?? paths.dashboard.getHref()
@@ -53,10 +52,7 @@ export default function SignInRoute() {
           )}
 
           <div className={`${ENTER} motion-safe:delay-500`}>
-            <SignInActions
-              returnTo={returnTo}
-              onSignedIn={() => navigate(returnTo, { replace: true })}
-            />
+            <SignInActions returnTo={returnTo} />
           </div>
 
           <div
