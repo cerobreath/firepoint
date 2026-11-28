@@ -325,7 +325,7 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     const position = await screen.findByLabelText("Cursor position")
     await waitFor(() => expect(position).toHaveTextContent("50.3000, 30.6000"))
     await userEvent.click(
-      screen.getByRole("button", { name: "Coordinate format: DD" })
+      screen.getByRole("button", { name: "Cursor coordinate format: DD" })
     )
     await userEvent.click(
       await screen.findByRole("menuitemradio", { name: "DMS" })

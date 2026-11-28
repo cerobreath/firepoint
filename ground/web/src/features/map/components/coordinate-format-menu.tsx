@@ -28,7 +28,7 @@ export function CoordinateFormatMenu({
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          aria-label={`Coordinate format: ${format}`}
+          aria-label={`Cursor coordinate format: ${format}`}
           className="h-6 gap-1 rounded-[2px] border border-hairline-strong bg-transparent pr-1.5 pl-2 text-[13px] leading-4 font-normal text-text-2 hover:bg-surface-3 hover:text-text-2 aria-expanded:bg-surface-3 aria-expanded:text-text-2 dark:hover:bg-surface-3"
         >
           {format}
