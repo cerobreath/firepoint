@@ -16,8 +16,7 @@ import { TeamDialog } from "@/features/team/components/team-dialog"
 import { useWhoami } from "@/lib/api/auth/get-whoami"
 import { useCandidates } from "@/lib/api/candidates/get-candidates"
 import { useSurface } from "@/lib/api/surface/get-surface"
-
-import { useLiveState } from "../provider"
+import { useLiveStream } from "@/lib/live-stream"
 
 const FILTERS: QueueFilter[] = [
   "pending_review",
@@ -37,7 +36,7 @@ export default function DashboardRoute() {
   const candidates = useCandidates({ status: statusOfFilter(filter) })
   const surface = useSurface()
   const whoami = useWhoami()
-  const live = useLiveState()
+  const live = useLiveStream().state
 
   const update = useCallback(
     (next: { filter?: QueueFilter; candidate?: string | null }) =>
