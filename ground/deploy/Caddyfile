@@ -1,0 +1,41 @@
+{
+	admin :2019
+	servers {
+		metrics
+	}
+}
+
+(app) {
+	encode zstd gzip
+	request_body {
+		max_size 8MB
+	}
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+	@stream path /api/v1/stream
+	handle @stream {
+		reverse_proxy api:8000 {
+			flush_interval -1
+		}
+	}
+	handle {
+		reverse_proxy api:8000 {
+			lb_policy least_conn
+			health_uri /healthz
+			health_interval 5s
+		}
+	}
+}
+
+http://:8080 {
+	import app
+}
+
+https://localhost:8443 {
+	tls internal
+	import app
+}

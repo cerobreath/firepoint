@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: firepoint
+    folder: Fire Point
+    type: file
+    options: { path: /var/lib/grafana/dashboards }

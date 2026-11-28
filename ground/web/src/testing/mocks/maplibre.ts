@@ -1,0 +1,83 @@
+import { vi } from "vitest"
+
+export const mapCalls: { method: string; args: unknown[] }[] = []
+
+export function createMaplibreMock() {
+  class FakeMap {
+    handlers = new Map<string, ((...a: unknown[]) => void)[]>()
+    sources = new Map<string, { setData: ReturnType<typeof vi.fn> }>()
+    layers = new Set<string>()
+    constructor() {
+      setTimeout(() => this.handlers.get("style.load")?.forEach((h) => h()), 0)
+    }
+    on(event: string, a: unknown, b?: unknown) {
+      const key = typeof a === "string" ? `${event}:${a}` : event
+      const fn = (typeof a === "function" ? a : b) as (...x: unknown[]) => void
+      this.handlers.set(key, [...(this.handlers.get(key) ?? []), fn])
+      return this
+    }
+    fire(key: string, payload?: unknown) {
+      this.handlers.get(key)?.forEach((h) => h(payload))
+    }
+    addControl() {
+      return this
+    }
+    addSource(id: string) {
+      this.sources.set(id, { setData: vi.fn() })
+    }
+    getSource(id: string) {
+      return this.sources.get(id)
+    }
+    removeSource(id: string) {
+      this.sources.delete(id)
+    }
+    addLayer(l: { id: string }) {
+      this.layers.add(l.id)
+    }
+    removeLayer(id: string) {
+      this.layers.delete(id)
+    }
+    getLayer(id: string) {
+      return this.layers.has(id)
+    }
+    setLayoutProperty(...args: unknown[]) {
+      mapCalls.push({ method: "setLayoutProperty", args })
+    }
+    getCanvas() {
+      return { style: {} as Record<string, string> }
+    }
+    fitBounds(...args: unknown[]) {
+      mapCalls.push({ method: "fitBounds", args })
+    }
+    flyTo(...args: unknown[]) {
+      mapCalls.push({ method: "flyTo", args })
+    }
+    getZoom() {
+      return 11
+    }
+    remove() {}
+  }
+  class Noop {
+    setLngLat() {
+      return this
+    }
+    setHTML() {
+      return this
+    }
+    addTo() {
+      return this
+    }
+    remove() {}
+    extend() {
+      return this
+    }
+  }
+  return {
+    setWorkerUrl: () => {},
+    Map: FakeMap,
+    NavigationControl: Noop,
+    ScaleControl: Noop,
+    Popup: Noop,
+    LngLatBounds: Noop,
+  }
+}

@@ -1,0 +1,6 @@
+.venv/
+.env
+web/node_modules/
+web/coverage/
+web/dist/
+src/firepoint_ground/static/

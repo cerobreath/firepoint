@@ -1,0 +1,12 @@
+node_modules/
+coverage/
+.pnpm-store/
+pnpm-lock.yaml
+package-lock.json
+pnpm-lock.yaml
+yarn.lock
+src/components/ui/
+src/components/theme-provider.tsx
+src/hooks/use-mobile.ts
+src/lib/utils.ts
+shadcn.lock.json

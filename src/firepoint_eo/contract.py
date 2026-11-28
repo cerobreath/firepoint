@@ -68,6 +68,24 @@ class Evidence:
         d["scene_ids"] = list(self.scene_ids)
         return d
 
+    @classmethod
+    def from_dict(cls, d: dict) -> Evidence:
+        return cls(
+            kind=EvidenceKind(d["kind"]),
+            sensor=Sensor(d["sensor"]),
+            observed_at=d["observed_at"],
+            geometry=d["geometry"],
+            centroid=(float(d["centroid"][0]), float(d["centroid"][1])),
+            position_uncertainty_m=float(d["position_uncertainty_m"]),
+            confidence=float(d["confidence"]),
+            magnitude=float(d["magnitude"]),
+            magnitude_unit=d["magnitude_unit"],
+            area_m2=None if d.get("area_m2") is None else float(d["area_m2"]),
+            scene_ids=tuple(d.get("scene_ids") or ()),
+            attrs=dict(d.get("attrs") or {}),
+            evidence_id=d.get("evidence_id") or "",
+        )
+
 
 @dataclass
 class InspectionCandidate:
