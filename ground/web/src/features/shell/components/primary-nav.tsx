@@ -12,7 +12,10 @@ const NAV_ITEMS = [
 
 export function PrimaryNav() {
   return (
-    <nav aria-label="Primary" className="flex h-12 items-stretch gap-6">
+    <nav
+      aria-label="Primary"
+      className="flex h-12 shrink-0 items-stretch gap-6"
+    >
       {NAV_ITEMS.map((item) => (
         <NavLink
           key={item.to}

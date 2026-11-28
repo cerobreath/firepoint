@@ -30,9 +30,13 @@ const MENU_ITEM =
 
 type AccountMenuProps = {
   organization?: string | null
+  compact?: boolean
 }
 
-export function AccountMenu({ organization = null }: AccountMenuProps) {
+export function AccountMenu({
+  organization = null,
+  compact = false,
+}: AccountMenuProps) {
   const whoami = useWhoami()
   const { theme, setTheme } = useAppTheme()
   const { leave, switchAccount, pending } = useLeaveSession()
@@ -52,16 +56,18 @@ export function AccountMenu({ organization = null }: AccountMenuProps) {
           <span className="flex size-7 items-center justify-center rounded-xs bg-surface-3 text-xs text-text-1">
             {monogramOf(name)}
           </span>
-          <span className="flex flex-col items-start">
-            <span className="max-w-40 truncate text-sm leading-[17px] text-text-1">
-              {name}
-            </span>
-            {organization && (
-              <span className="text-[13px] leading-4 text-text-2">
-                {organization}
+          {!compact && (
+            <span className="flex flex-col items-start">
+              <span className="max-w-40 truncate text-sm leading-[17px] text-text-1">
+                {name}
               </span>
-            )}
-          </span>
+              {organization && (
+                <span className="text-[13px] leading-4 text-text-2">
+                  {organization}
+                </span>
+              )}
+            </span>
+          )}
           <ChevronDown aria-hidden className="size-3 text-text-2" />
         </Button>
       </DropdownMenuTrigger>

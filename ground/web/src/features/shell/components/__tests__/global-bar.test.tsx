@@ -224,3 +224,140 @@ describe("account-menu", () => {
     )
   })
 })
+
+const MEASURED_ITEM_WIDTH_PX: Record<string, number> = {
+  Radar: 78,
+  Optical: 88,
+  Thermal: 86,
+  "Ground nodes": 124,
+  Updates: 107,
+}
+
+const measuredBarWidth = (bar: HTMLElement) => {
+  const items = within(bar)
+    .queryAllByRole("listitem")
+    .filter((item) => item.closest("ul[aria-label='Data age']"))
+  const monitoring = items.reduce(
+    (sum, item) =>
+      sum +
+      (MEASURED_ITEM_WIDTH_PX[item.querySelector("span")?.textContent ?? ""] ??
+        0),
+    12 * Math.max(0, items.length - 1)
+  )
+  const wordmark = within(bar).queryByText("EmergencySky") ? 118 : 0
+  const brandGap = wordmark ? 40 : 16
+  const accountName = within(bar).queryByText("Olena Kovalenko") ? 121 : 0
+  return (
+    32 +
+    20 +
+    wordmark +
+    brandGap +
+    250 +
+    16 +
+    200 +
+    16 +
+    monitoring +
+    20 +
+    95 +
+    20 +
+    48 +
+    accountName
+  )
+}
+
+const resizeCallbacks: (() => void)[] = []
+
+class RecordingResizeObserver {
+  constructor(callback: () => void) {
+    resizeCallbacks.push(callback)
+  }
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+const reportResize = () =>
+  act(() => resizeCallbacks.forEach((callback) => callback()))
+
+describe("global-bar fit", () => {
+  beforeEach(() => {
+    resizeCallbacks.length = 0
+    vi.stubGlobal("ResizeObserver", RecordingResizeObserver)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it("keeps every monitoring item on one line at 1280 px by compacting the brand and account", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.tagName === "HEADER" ? 1280 : 0
+      }
+    )
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.tagName === "HEADER" ? measuredBarWidth(this) : 0
+      }
+    )
+    resetDb({
+      devices: [
+        createDevice({ device_id: "fp-edge-01", state: "online" }),
+        createDevice({ device_id: "fp-edge-02", state: "offline" }),
+      ],
+    })
+    renderApp("/list")
+    const list = await dataAge()
+    act(() => FakeEventSource.latest().open())
+    act(() => FakeEventSource.latest().fail())
+    await waitFor(() =>
+      expect(within(list).getAllByRole("listitem")).toHaveLength(5)
+    )
+    for (const item of within(list).getAllByRole("listitem"))
+      expect(item).toHaveClass("whitespace-nowrap")
+    await screen.findByRole("button", { name: "Account: Olena Kovalenko" })
+    reportResize()
+    const bar = screen.getByRole("banner")
+    await waitFor(() => expect(measuredBarWidth(bar)).toBeLessThanOrEqual(1280))
+    expect(bar).toHaveAttribute("data-fit", "2")
+    expect(screen.getByRole("link", { name: "EmergencySky" })).toBeVisible()
+    expect(
+      screen.getByRole("button", { name: "Account: Olena Kovalenko" })
+    ).not.toHaveTextContent("Olena Kovalenko")
+    expect(document.documentElement).not.toHaveClass("overflow-x-hidden")
+    expect(document.body).not.toHaveClass("overflow-x-hidden")
+  })
+
+  it("keeps the full bar when everything fits", async () => {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.tagName === "HEADER" ? 1920 : 0
+      }
+    )
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.tagName === "HEADER" ? measuredBarWidth(this) : 0
+      }
+    )
+    renderApp("/list")
+    expect(
+      await screen.findByRole("button", { name: "Account: Olena Kovalenko" })
+    ).toHaveTextContent("Olena Kovalenko")
+    reportResize()
+    expect(screen.getByRole("banner")).toHaveAttribute("data-fit", "0")
+    expect(screen.getByText("EmergencySky")).toBeInTheDocument()
+  })
+
+  it("lets the search shrink to 200 px and shortens its placeholder when narrow", async () => {
+    renderApp("/list")
+    const search = await screen.findByRole("searchbox", {
+      name: "Search by ID, place or MGRS",
+    })
+    expect(search.closest("search")).toHaveClass(
+      "w-[280px]",
+      "min-w-[200px]",
+      "shrink"
+    )
+    expect(search).toHaveAttribute("placeholder", "ID, place or MGRS")
+  })
+})

@@ -1,7 +1,10 @@
-import type { ReactNode } from "react"
+import { type ReactNode, useRef } from "react"
 import { Link } from "react-router"
 
 import { paths } from "@/config/paths"
+import { cn } from "@/lib/utils"
+
+import { useFitLevel } from "../hooks/use-fit-level"
 
 import { DataAge } from "./data-age"
 import { GlobalSearch } from "./global-search"
@@ -29,31 +32,46 @@ function BrandMark() {
   )
 }
 
+export const BAR_FIT = { full: 0, compactAccount: 1, markOnly: 2 } as const
+
 type GlobalBarProps = {
-  account: ReactNode
+  account: (compact: boolean) => ReactNode
 }
 
 export function GlobalBar({ account }: GlobalBarProps) {
+  const bar = useRef<HTMLElement>(null)
+  const monitoring = useRef<HTMLDivElement>(null)
+  const fit = useFitLevel(bar, monitoring, BAR_FIT.markOnly)
+  const markOnly = fit >= BAR_FIT.markOnly
   return (
-    <header className="flex h-12 shrink-0 items-center border-b border-hairline bg-surface-1 px-4 text-text-1">
+    <header
+      ref={bar}
+      data-fit={fit}
+      className="flex h-12 shrink-0 items-center border-b border-hairline bg-surface-1 px-4 text-text-1"
+    >
       <Link
         to={paths.dashboard.getHref()}
-        className="flex items-center gap-2 outline-none focus-visible:underline"
+        aria-label={markOnly ? "EmergencySky" : undefined}
+        className="flex shrink-0 items-center gap-2 outline-none focus-visible:underline"
       >
         <BrandMark />
-        <span className="text-base leading-5 font-bold whitespace-nowrap">
-          EmergencySky
-        </span>
+        {!markOnly && (
+          <span className="text-base leading-5 font-bold whitespace-nowrap">
+            EmergencySky
+          </span>
+        )}
       </Link>
-      <div className="w-10 shrink-0" />
+      <div className={cn("shrink-0", markOnly ? "w-4" : "w-10")} />
       <PrimaryNav />
       <div className="min-w-4 flex-1" />
       <GlobalSearch />
       <div className="min-w-4 flex-1" />
-      <div className="flex items-center gap-5">
-        <DataAge />
+      <div className="flex shrink-0 items-center gap-5">
+        <div ref={monitoring}>
+          <DataAge />
+        </div>
         <UtcClock />
-        {account}
+        {account(fit >= BAR_FIT.compactAccount)}
       </div>
     </header>
   )
