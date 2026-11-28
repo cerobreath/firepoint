@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from firepoint_edge.config import EdgeConfig, SiteConfig
-from firepoint_edge.detector import DetectorParams, ThermalDetector
+from firepoint_edge.detector import Blob, DetectorParams, ThermalDetector
 from firepoint_edge.node import EdgeNode
 from firepoint_edge.store import Outbox
 from firepoint_edge.sync import Syncer, wait_for
@@ -267,3 +267,119 @@ def test_mirror_reflection_of_a_moving_person_is_suppressed(tmp_path):
     node, alerts = _run_node(tmp_path, frames)
     assert node.suppressed_reflection >= 1
     assert all(a.magnitude > 10 for a in alerts), [(a.attrs["bbox_xywh"], a.magnitude) for a in alerts]
+
+
+def test_hotspot_hidden_during_verification_still_alerts(tmp_path):
+    rng = np.random.default_rng(30)
+    frames = []
+    for i in range(80):
+        f = scene(rng)
+        hidden_beyond_max_misses = 10 <= i < 28
+        if not hidden_beyond_max_misses:
+            f[200:240, 300:360] = 200
+        frames.append(f)
+    node, alerts = _run_node(tmp_path, frames)
+    assert len(alerts) == 1 and alerts[0].attrs["revived"] == 1
+    assert node.dropped_transient == 0
+
+
+def test_weak_track_that_heats_up_alerts(tmp_path):
+    rng = np.random.default_rng(31)
+    weak, hot = 110, 200
+    frames = []
+    for i in range(140):
+        f = scene(rng)
+        f[200:240, 300:360] = weak if i < 60 else hot
+        frames.append(f)
+    node, alerts = _run_node(tmp_path, frames[:60])
+    assert alerts == [] and node.suppressed_weak == 1
+    node, alerts = _run_node(tmp_path / "full", frames)
+    assert len(alerts) == 1 and alerts[0].magnitude > 20
+    assert alerts[0].attrs["verified"].startswith("static-stable") and node.suppressed_weak == 1
+
+
+def test_stable_weak_track_never_alerts(tmp_path):
+    rng = np.random.default_rng(34)
+    frames = []
+    for _ in range(300):
+        f = scene(rng)
+        f[200:240, 300:360] = 110
+        frames.append(f)
+    node, alerts = _run_node(tmp_path, frames)
+    assert alerts == [] and node.suppressed_weak == 1
+
+
+def _sky_over_warm_ground(rng, fire=None):
+    horizon = int(H * 0.65)
+    f = np.empty((H, W))
+    f[:horizon] = rng.normal(60, 1.5, (horizon, W))
+    f[horizon:] = rng.normal(120, 4, (H - horizon, W))
+    if fire:
+        x, y, s = fire
+        f[y : y + s, x : x + s] = 220
+    return np.clip(f, 0, 255).astype(np.uint8)
+
+
+def test_large_warm_region_does_not_blind_the_detector():
+    rng = np.random.default_rng(32)
+    det = ThermalDetector()
+    res = run(det, [_sky_over_warm_ground(rng, fire=(300, 400, 20)) for _ in range(30)])
+    for r in res:
+        assert not r.agc_shock
+        assert len(r.blobs) == 1, [b.bbox for b in r.blobs]
+        b = r.blobs[0]
+        assert abs(b.x - 300) <= 4 and abs(b.y - 400) <= 4 and b.w <= 30 and b.h <= 30
+
+
+def test_large_warm_region_alone_is_scene_not_hotspot():
+    rng = np.random.default_rng(35)
+    det = ThermalDetector()
+    res = run(det, [_sky_over_warm_ground(rng) for _ in range(30)])
+    assert all(not r.agc_shock and r.blobs == [] for r in res), [(r.agc_shock, len(r.blobs)) for r in res]
+
+
+def test_fire_near_where_a_person_vanished_alerts(tmp_path):
+    rng = np.random.default_rng(33)
+    frames = []
+    for i in range(40):
+        f = scene(rng)
+        _person(f, 60 + 8 * i, 200)
+        frames.append(f)
+    frames += [scene(rng) for _ in range(20)]
+    for _ in range(60):
+        f = scene(rng)
+        f[290:310, 380:400] = 220
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    fire = [a for a in alerts if a.attrs["verified"] != "moving"]
+    assert len(fire) == 1 and fire[0].attrs["revived"] == 0
+    assert abs(fire[0].attrs["bbox_xywh"][0] - 380) <= 4 and abs(fire[0].attrs["bbox_xywh"][1] - 290) <= 4
+
+
+def _blob(x, y, w, h, z):
+    return Blob(x, y, w, h, w * h, z, 0.8 * z, 0.0, "hotspot")
+
+
+def _tracker_with_ended_track(z=10.0):
+    trk = Tracker()
+    for i in range(10):
+        trk.update([_blob(300, 200, 30, 80, z)], i * 0.1)
+    for i in range(10, 27):
+        trk.update([], i * 0.1)
+    assert trk.tracks == {} and trk.is_revivable(1)
+    return trk
+
+
+@pytest.mark.parametrize(
+    ("blob", "revived"),
+    [
+        (_blob(305, 210, 30, 80, 11.0), True),
+        (_blob(310, 230, 12, 12, 10.0), False),
+        (_blob(305, 210, 30, 80, 40.0), False),
+    ],
+    ids=["same-object", "much-smaller", "much-hotter"],
+)
+def test_reid_requires_similar_size_and_contrast(blob, revived):
+    trk = _tracker_with_ended_track()
+    trk.update([blob], 2.7)
+    assert (1 in trk.tracks) is revived

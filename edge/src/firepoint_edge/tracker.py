@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import itertools
+import statistics
 from collections import deque
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from .detector import Blob
 
@@ -29,7 +31,16 @@ class TrackerParams:
     max_misses: int = 15
     reid_s: float = 3.0
     size_ratio: float = 0.5
+    reid_contrast_ratio: float = 0.5
     history: int = 120
+
+
+class Observation(NamedTuple):
+    t: float
+    mean_z: float
+    cx: float
+    cy: float
+    peak_z: float
 
 
 @dataclass
@@ -48,7 +59,7 @@ class Track:
     peak_bbox: tuple[int, int, int, int] = (0, 0, 0, 0)
     peak_t: float = 0.0
     labels: dict = field(default_factory=dict)
-    hist: deque = field(default_factory=lambda: deque(maxlen=120))
+    hist: deque[Observation] = field(default_factory=lambda: deque(maxlen=120))
     revived: int = 0
 
     @property
@@ -61,6 +72,11 @@ class Track:
         x0, y0 = self.hist[0][2], self.hist[0][3]
         return max(((h[2] - x0) ** 2 + (h[3] - y0) ** 2) ** 0.5 for h in self.hist)
 
+    def median_peak_z(self, window_s: float, min_samples: int = 5) -> float | None:
+        t_end = self.hist[-1].t
+        peaks = [h.peak_z for h in self.hist if t_end - h.t <= window_s]
+        return statistics.median(peaks) if len(peaks) >= min_samples else None
+
 
 class Tracker:
     def __init__(self, params: TrackerParams = TrackerParams()):
@@ -71,12 +87,7 @@ class Tracker:
 
     def update(self, blobs: list[Blob], t: float) -> tuple[list[Track], list[Track]]:
         pairs = sorted(
-            (
-                (iou(tr.bbox, b.bbox), tid, j)
-                for tid, tr in self.tracks.items()
-                for j, b in enumerate(blobs)
-                if self.p.size_ratio <= (b.w * b.h) / max(tr.bbox[2] * tr.bbox[3], 1) <= 1 / self.p.size_ratio
-            ),
+            ((iou(tr.bbox, b.bbox), tid, j) for tid, tr in self.tracks.items() for j, b in enumerate(blobs) if self._similar_size(tr, b)),
             reverse=True,
         )
         used_t, used_b = set(), set()
@@ -103,7 +114,7 @@ class Tracker:
                 continue
             tid = next(self._ids)
             tr = Track(tid, b.bbox, b.label, t, t, peak_z=b.peak_z, peak_bbox=b.bbox, peak_t=t, labels={b.label: 1})
-            tr.hist = deque([(t, b.mean_z, *centre(b.bbox))], maxlen=self.p.history)
+            tr.hist = deque([Observation(t, b.mean_z, *centre(b.bbox), b.peak_z)], maxlen=self.p.history)
             self.tracks[tid] = tr
 
         confirmed, ended = [], []
@@ -122,10 +133,22 @@ class Tracker:
                 del self.tracks[tid]
         return confirmed, ended
 
+    def is_revivable(self, track_id: int) -> bool:
+        return any(tr.track_id == track_id for tr in self._ended)
+
+    def _similar_size(self, tr: Track, b: Blob) -> bool:
+        return self.p.size_ratio <= (b.w * b.h) / max(tr.bbox[2] * tr.bbox[3], 1) <= 1 / self.p.size_ratio
+
+    def _similar_contrast(self, tr: Track, b: Blob) -> bool:
+        ratio = b.peak_z / max(tr.hist[-1].peak_z, 1e-6)
+        return self.p.reid_contrast_ratio <= ratio <= 1 / self.p.reid_contrast_ratio
+
     def _reid(self, b: Blob, t: float) -> Track | None:
         cb = centre(b.bbox)
         best, best_d = None, None
         for tr in self._ended:
+            if not (self._similar_size(tr, b) and self._similar_contrast(tr, b)):
+                continue
             ct = centre(tr.bbox)
             d = ((cb[0] - ct[0]) ** 2 + (cb[1] - ct[1]) ** 2) ** 0.5
             if d <= max(tr.bbox[2], tr.bbox[3], b.w, b.h) and (best_d is None or d < best_d):
@@ -141,6 +164,6 @@ class Tracker:
         tr.misses = 0
         tr.labels[b.label] = tr.labels.get(b.label, 0) + 1
         tr.label = max(tr.labels, key=tr.labels.get)
-        tr.hist.append((t, b.mean_z, *centre(b.bbox)))
+        tr.hist.append(Observation(t, b.mean_z, *centre(b.bbox), b.peak_z))
         if b.peak_z > tr.peak_z:
             tr.peak_z, tr.peak_bbox, tr.peak_t = b.peak_z, b.bbox, t

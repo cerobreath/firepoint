@@ -197,7 +197,8 @@ class EdgeNode:
         self.suppressed_reflection = 0
         self.occupancy: list[tuple] = []
         self.dropped_transient = 0
-        self.pending: dict[int, Track] = {}
+        self.pending: dict[int, tuple[Track, float]] = {}
+        self.weak_watch: dict[int, Track] = {}
         self.settle_until = 0.0
         self.camera_moves = 0
         drone = cfg.platform.kind == "drone"
@@ -273,6 +274,7 @@ class EdgeNode:
             self.det.reset_background()
             self.trk = Tracker(self.cfg.tracker)
             self.pending.clear()
+            self.weak_watch.clear()
             self.regions.clear()
             self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
             return []
@@ -290,15 +292,17 @@ class EdgeNode:
                 self.occupancy.append((tr.bbox, t_mono))
         self.occupancy = [o for o in self.occupancy if t_mono - o[1] <= self.cfg.provenance_s]
 
+        self._rearm_strengthened(t_mono)
         for tr in confirmed:
-            self.pending[tr.track_id] = tr
-        for tid, tr in list(self.pending.items()):
+            self.pending[tr.track_id] = (tr, t_mono)
+        for tid, (tr, since) in list(self.pending.items()):
             if tid not in self.trk.tracks:
-                del self.pending[tid]
-                self.dropped_transient += 1
+                if not self.trk.is_revivable(tid):
+                    del self.pending[tid]
+                    self.dropped_transient += 1
                 continue
             if tr.displacement() > self.cfg.static_px:
-                verdict = self._reflection_verdict(tr, t_mono)
+                verdict = self._reflection_verdict(tr, t_mono, since)
                 if verdict == "wait":
                     continue
                 del self.pending[tid]
@@ -306,7 +310,7 @@ class EdgeNode:
                     continue
                 out += self._alert(tr, gray, t_utc, t_mono, "moving")
                 continue
-            if t_mono - (tr.confirmed_t or t_mono) < self.cfg.verify_s:
+            if t_mono - since < self.cfg.verify_s:
                 continue
             del self.pending[tid]
             trend = cooling_trend(tr, self.cfg.verify_s)
@@ -329,7 +333,19 @@ class EdgeNode:
                 with self._plock:
                     self._preview = jpg.tobytes()
 
-    def _reflection_verdict(self, tr: Track, t_mono: float) -> str:
+    def _rearm_strengthened(self, t_mono: float) -> None:
+        for tid, tr in list(self.weak_watch.items()):
+            if tid not in self.trk.tracks:
+                if not self.trk.is_revivable(tid):
+                    del self.weak_watch[tid]
+                continue
+            recent = tr.median_peak_z(self.cfg.weak_rearm_s)
+            if recent is not None and recent >= self.cfg.min_alert_z:
+                del self.weak_watch[tid]
+                self.pending[tid] = (tr, t_mono)
+                log.info("weak track=%d strengthened to z=%.1f: verifying again", tid, recent)
+
+    def _reflection_verdict(self, tr: Track, t_mono: float, since: float) -> str:
         waiting = False
         for other in self.trk.tracks.values():
             if other is tr or other.peak_z <= tr.peak_z or tr.peak_z > self.cfg.reflection_ratio * other.peak_z:
@@ -342,13 +358,14 @@ class EdgeNode:
                 self.suppressed_reflection += 1
                 log.info("reflection suppressed track=%d of track=%d coupling=%.2f", tr.track_id, other.track_id, r)
                 return "reflection"
-        if waiting and t_mono - (tr.confirmed_t or t_mono) < self.cfg.reflection_wait_s:
+        if waiting and t_mono - since < self.cfg.reflection_wait_s:
             return "wait"
         return "real"
 
     def _alert(self, tr: Track, gray: np.ndarray, t_utc: datetime, t_mono: float, verified: str) -> list[Evidence]:
         if tr.peak_z < self.cfg.min_alert_z:
             self.suppressed_weak += 1
+            self.weak_watch[tr.track_id] = tr
             return []
         hit = next((r for r in self.regions if _near(tr.bbox, r[0])), None)
         if hit is not None:
@@ -410,6 +427,7 @@ class EdgeNode:
             "suppressed_reflection": self.suppressed_reflection,
             "dropped_transient": self.dropped_transient,
             "pending_verification": len(self.pending),
+            "weak_watch": len(self.weak_watch),
             "camera_moves": self.camera_moves,
             "active_tracks": len(self.trk.tracks),
             "source_reconnects": self.source.reconnects,

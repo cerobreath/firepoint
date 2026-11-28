@@ -83,6 +83,7 @@ class EdgeConfig:
     reflection_wait_s: float = 2.0
     settle_s: float = 2.0
     min_alert_z: float = 5.0
+    weak_rearm_s: float = 1.0
     ignore_zones: tuple = ()
     detector: DetectorParams = field(default_factory=DetectorParams)
     tracker: TrackerParams = field(default_factory=TrackerParams)
@@ -122,6 +123,7 @@ def load(path: Path) -> EdgeConfig:
         "cooling_frac",
         "static_px",
         "min_alert_z",
+        "weak_rearm_s",
         "settle_s",
         "provenance_s",
         "reflection_ratio",
@@ -154,6 +156,7 @@ def load(path: Path) -> EdgeConfig:
         cooling_frac=float(raw.get("cooling_frac", 0.10)),
         static_px=float(raw.get("static_px", 15.0)),
         min_alert_z=float(raw.get("min_alert_z", 5.0)),
+        weak_rearm_s=float(raw.get("weak_rearm_s", 1.0)),
         settle_s=float(raw.get("settle_s", 2.0)),
         provenance_s=float(raw.get("provenance_s", 120.0)),
         reflection_ratio=float(raw.get("reflection_ratio", 0.6)),

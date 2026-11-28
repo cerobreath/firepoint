@@ -28,20 +28,26 @@ and DDE sharpens edges (intel `f272add2`). Pixel values are not temperatures. Th
    foreground and clipped pixels are excluded, percentiles come from a blurred frame (DDE is local); an
    abrupt gain change between frames is an AGC jump and that frame is skipped.
 2. Static hotspots: seeds = robust z against the frame (median/MAD) **and** white top-hat contrast;
-   hysteresis grows each seed over the connected warm region, so large objects are found whole.
+   hysteresis grows each seed over the connected warm region, so large objects are found whole. A grown
+   region larger than 25% of the frame (warm ground under a cold sky) is treated as scene: hotspots inside
+   it are searched against the region's own median/MAD, so the frame is not dropped as an AGC shock.
 3. Warm movers: per-pixel EMA background with selective update (foreground does not leak into the model).
 4. Blob merge: touching (gap <= 12 px) or nested blobs are one object (body + feet).
 5. Camera ego-motion: phase correlation, accepted only if the shift explains most tiles of the frame
    (a large moving person is not a camera move); alerts pause and the scene model resets.
 6. Tracker: IoU with a size gate (no identity switch onto a smaller imprint), N-of-M confirmation,
-   re-identification within 3 s, 60 s alert cooldown per image region, operator ignore zones.
+   re-identification within 3 s gated on similar size and peak contrast (a new object appearing where a
+   track ended gets its own track), 60 s alert cooldown per image region, operator ignore zones.
 7. Decisions per confirmed track:
    - moving -> alert, unless it is a **reflection**: weaker (<0.6 of a brighter track) and motion-locked
      to it, mirror allowed (LWIR glass/mirror reflections are specular: Liu & Vondrick 2023);
    - static -> observed 3 s, suppressed as **residual heat** if a Newton-cooling fit of ln(contrast) shows
      >10% loss, or if it was born where a person stood within 120 s and is not warming (provenance rule:
      imprints can only cool, often too slowly to measure in 3 s);
-   - anything weaker than z = 5 is shown in the preview but never alerts.
+   - anything weaker than z = 5 is shown in the preview and kept under watch: once its median per-frame
+     peak stays at z >= 5 for 1 s it is verified again (same rules as above) and can alert;
+   - a track that disappears before its decision keeps its place in the queue while it can still be
+     re-identified, and is decided when it comes back.
 
 Why "relative anomaly" is legitimate: ASTM E1934 distinguishes **qualitative** thermographic surveys
 (anomalies without temperatures) from quantitative ones, and ANSI/NETA MTS rates findings by delta-T

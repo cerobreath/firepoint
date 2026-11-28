@@ -125,19 +125,13 @@ class ThermalDetector:
         mad = float(np.median(np.abs(comp[::2, ::2] - med))) * 1.4826 + 1e-3
         z_frame = (comp - med) / mad
 
-        top = cv2.morphologyEx(comp, cv2.MORPH_TOPHAT, self._k_top) / mad
-        seed = (z_frame > self.p.z_static) & (top > self.p.tophat_z)
-        static = np.zeros_like(seed)
-        if seed.any():
-            grow = (z_frame > self.p.z_grow).astype(np.uint8)
-            _, glab = cv2.connectedComponents(grow, connectivity=8)
-            keep = np.unique(glab[seed])
-            static = np.isin(glab, keep[keep > 0])
+        tophat = cv2.morphologyEx(comp, cv2.MORPH_TOPHAT, self._k_top)
+        static, z_scene, scene_regions = self._static_hotspots(comp, z_frame, tophat, mad)
 
         if self._mu is None:
             self._mu, self._var = comp.copy(), np.full_like(comp, mad * mad)
         z_bg = (comp - self._mu) / np.sqrt(self._var + 1e-3)
-        moving = (z_bg > self.p.z_motion) & (z_frame > 1.0) if self._n >= self.p.bg_warmup else np.zeros_like(static)
+        moving = (z_bg > self.p.z_motion) & (z_scene > 1.0) if self._n >= self.p.bg_warmup else np.zeros_like(static)
 
         mask = (static | moving).astype(np.uint8)
         mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, self._k_open)
@@ -152,7 +146,7 @@ class ThermalDetector:
                 if area < self._min_area:
                     continue
                 sel = lab[y : y + h, x : x + w] == i
-                zz = z_frame[y : y + h, x : x + w][sel]
+                zz = z_scene[y : y + h, x : x + w][sel]
                 mf = float(moving[y : y + h, x : x + w][sel].mean())
                 inv = 1.0 / sc
                 blobs.append(
@@ -178,7 +172,39 @@ class ThermalDetector:
         self._var = np.where(upd, (1 - a) * self._var + a * d * d, self._var)
         self._n += 1
         self._fg = cv2.dilate(mask, self._k_close) > 0 if not shock else self._fg
-        return FrameResult(blobs, gain, offset, bool(shock), {"median": med, "mad": mad, "fg_frac": float(mask.mean())}, cam_shift)
+        stats = {"median": med, "mad": mad, "fg_frac": float(mask.mean()), "scene_regions": scene_regions}
+        return FrameResult(blobs, gain, offset, bool(shock), stats, cam_shift)
+
+    def _static_hotspots(self, comp: np.ndarray, z_frame: np.ndarray, tophat: np.ndarray, mad: float) -> tuple[np.ndarray, np.ndarray, int]:
+        p = self.p
+        seed = (z_frame > p.z_static) & (tophat / mad > p.tophat_z)
+        if not seed.any():
+            return np.zeros_like(seed), z_frame, 0
+        labels, kept, areas = _seeded_components(z_frame > p.z_grow, seed)
+        max_area = p.max_area_frac * seed.size
+        static = np.isin(labels, kept[areas <= max_area])
+        scenes = kept[areas > max_area]
+        if scenes.size == 0:
+            return static, z_frame, 0
+        z_scene = z_frame.copy()
+        for scene_id in scenes:
+            region = labels == scene_id
+            values = comp[region]
+            med_r = float(np.median(values))
+            mad_r = max(float(np.median(np.abs(values - med_r))) * 1.4826, mad)
+            z_scene[region] = (values - med_r) / mad_r
+            seed_r = region & (z_scene > p.z_static) & (tophat / mad_r > p.tophat_z)
+            if seed_r.any():
+                labels_r, kept_r, _ = _seeded_components(region & (z_scene > p.z_grow), seed_r)
+                static |= np.isin(labels_r, kept_r)
+        return static, z_scene, int(scenes.size)
+
+
+def _seeded_components(grow: np.ndarray, seed: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(grow.astype(np.uint8), connectivity=8)
+    kept = np.unique(labels[seed & grow])
+    kept = kept[kept > 0]
+    return labels, kept, stats[kept, cv2.CC_STAT_AREA]
 
 
 def _gap(a: Blob, b: Blob) -> float:
