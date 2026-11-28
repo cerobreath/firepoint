@@ -139,6 +139,20 @@ contract compatibility; `attrs.platform = "drone"` tells them apart.
 `200 {"accepted": [evidence_id, ...]}`. The server upserts on `evidence_id`, so retries and replays are safe.
 Without a server the node runs store-only and keeps everything for later.
 
+## Heartbeat
+
+Every 10 s a separate thread (`heartbeat.py`) posts a subset of `/api/v1/status` to
+`POST {server}/api/v1/devices/heartbeat` with the same `X-Device-Id` and bearer token as evidence sync:
+`device_id, version, fps, latency_ms_p95, link, queue_pending, camera_moves, active_tracks, last_frame_age_s,
+sync_online, site, platform, suppressed{repeats, residual_heat, reflection, weak, ground_repeats}`. The ground keeps
+the last one and marks the node `online` (< 30 s), `degraded` (30-50 s) or `offline` (≥ 50 s), following Kubernetes
+node heartbeats (sources in the ground README, «Standards behind the operator features»). So the operator sees fps,
+latency, queue depth and link state without reaching the node's LAN port, and a dead node shows up within 50 s even
+when it has nothing to report.
+
+Failures back off like evidence sync (exponential with full jitter, capped at 60 s, never shorter than the interval)
+and are visible in `/api/v1/status` under `heartbeat`; the thread never touches the frame loop.
+
 ## Development
 
 ```sh
