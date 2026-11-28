@@ -80,12 +80,60 @@ export const groundCropsNewestFirst = (evidence: Evidence[]): GroundCrop[] =>
 export const cropTitle = (evidence: Evidence, observedAt: string) =>
   `${kindLabel(evidence)} · ${groundSource(evidence)} · ${observedAt} UTC`
 
+export const RELATIVE_CONTRAST_NOTE =
+  "non-radiometric camera: z = contrast above scene, not temperature"
+
+export const isRelativeContrast = (evidence: Evidence) =>
+  evidence.magnitude_unit === "z" &&
+  (evidence.attrs?.relative_only === true || isGround(evidence))
+
+export const relativeContrastNote = (evidence: Evidence) =>
+  stringAttr(evidence, "note") ?? RELATIVE_CONTRAST_NOTE
+
+const sigma = (evidence: Evidence) => `${evidence.magnitude.toFixed(1)}σ`
+
+export const relativeContrast = (evidence: Evidence) =>
+  `contrast ${sigma(evidence)} above scene (relative, not °C)`
+
+export const relativeContrastShort = (evidence: Evidence) =>
+  `${sigma(evidence)} relative contrast`
+
+const POSITION_SOURCE_LABEL: Record<string, string> = {
+  "fixed-site": "Fixed site (entered)",
+  gnss: "GNSS",
+  "galileo-osnma": "Galileo OSNMA",
+  "drone-projected": "Drone, projected",
+  "drone-position": "Drone position",
+  "drone-last-pose": "Drone, last pose",
+  "launch-site": "Launch site",
+}
+
+export type PositionSource = { label: string; siteName: string | null }
+
+const siteNameOf = (evidence: Evidence) => {
+  const direct = stringAttr(evidence, "site_name")
+  if (direct) return direct
+  const geo = evidence.attrs?.geo
+  if (typeof geo !== "object" || geo === null) return null
+  const nested = (geo as Record<string, unknown>).site_name
+  return typeof nested === "string" && nested.length > 0 ? nested : null
+}
+
+export function positionSource(evidence: Evidence): PositionSource | null {
+  if (!isGround(evidence)) return null
+  const source = stringAttr(evidence, "position_source")
+  if (!source) return null
+  return {
+    label: POSITION_SOURCE_LABEL[source] ?? source,
+    siteName: siteNameOf(evidence),
+  }
+}
+
 export function cropDescription(evidence: Evidence): string {
-  const zScore =
-    evidence.magnitude_unit === "z"
-      ? `z ${evidence.magnitude.toFixed(1)}`
-      : null
-  return [groundVerdict(evidence), groundMeasures(evidence), zScore]
+  const contrast = isRelativeContrast(evidence)
+    ? relativeContrastShort(evidence)
+    : null
+  return [groundVerdict(evidence), groundMeasures(evidence), contrast]
     .filter((part): part is string => part !== null)
     .join(" · ")
 }

@@ -205,6 +205,49 @@ describe("DetailPane pending (detail-header, status-line, spec-grid, evidence-se
     expect(screen.getByText("Hotspot · Static")).toBeInTheDocument()
     expect(screen.getByText("42 s · 6 hits")).toBeInTheDocument()
   })
+
+  it("labels ground contrast as relative and shows where the position came from", async () => {
+    const props = candidateOfRank(1).properties
+    props.evidence = [
+      ...props.evidence,
+      createThermalEvidence({
+        magnitude: 5.84,
+        position_uncertainty_m: 150,
+        attrs: {
+          label: "hotspot",
+          position_source: "fixed-site",
+          site_name: "Kyiv rooftop mast",
+          relative_only: true,
+          note: "non-radiometric camera: z = contrast above scene, not temperature",
+        },
+      }),
+    ]
+    renderPane(1)
+    await screen.findByRole("list", { name: "Ground observations" })
+    await userEvent.click(screen.getByRole("button", { name: "Show list" }))
+    const contrast = await screen.findByText(
+      "contrast 5.8σ above scene (relative, not °C)"
+    )
+    expect(screen.queryByText(/5\.8 z/)).not.toBeInTheDocument()
+    expect(screen.getByText("Position ±150 m")).toBeInTheDocument()
+    expect(screen.getByText("Fixed site (entered)")).toBeInTheDocument()
+    expect(screen.getByText(", Kyiv rooftop mast")).toBeInTheDocument()
+    await userEvent.hover(contrast)
+    expect(
+      await screen.findByRole("tooltip", {
+        name: "non-radiometric camera: z = contrast above scene, not temperature",
+      })
+    ).toBeInTheDocument()
+  })
+
+  it("adds no position source badge to satellite evidence", async () => {
+    const props = candidateOfRank(1).properties
+    props.evidence = [createEvidence({ attrs: { position_source: "gnss" } })]
+    renderPane(1)
+    await screen.findByRole("figure", { name: "Evidence timeline" })
+    expect(screen.queryByText("GNSS")).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Position ±/)).not.toBeInTheDocument()
+  })
 })
 
 describe("DetailPane thermal crop (evidence-crop)", () => {
@@ -260,7 +303,9 @@ describe("DetailPane thermal crop (evidence-crop)", () => {
       await screen.findByText("Thermal ground · fp-edge-02 · 28 Nov 19:10 UTC")
     ).toBeInTheDocument()
     expect(
-      screen.getByText("Hotspot · Static · 42 s · 6 hits · z 8.1")
+      screen.getByText(
+        "Hotspot · Static · 42 s · 6 hits · 8.1σ relative contrast"
+      )
     ).toBeInTheDocument()
     expect(screen.getByText("2 / 2")).toBeInTheDocument()
     await userEvent.keyboard("{ArrowLeft}")

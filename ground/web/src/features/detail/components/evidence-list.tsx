@@ -1,7 +1,14 @@
 import { lazy, Suspense, useRef, useState } from "react"
 
+import { Badge } from "@/components/ui/badge"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import type { Evidence } from "@/types/api"
 
+import { formatUncertainty } from "../utils/coordinates"
 import {
   evidenceValue,
   groundMeasures,
@@ -12,9 +19,14 @@ import {
   groupGroundEvidence,
   hasCrop,
   isGround,
+  isRelativeContrast,
   kindLabel,
   LANE_OF_SENSOR,
   newestFirst,
+  type PositionSource,
+  positionSource,
+  relativeContrast,
+  relativeContrastNote,
 } from "../utils/evidence-format"
 import { formatObservedAt, formatUtcClock } from "../utils/timeline"
 
@@ -45,6 +57,54 @@ function SatelliteRow({ evidence }: { evidence: Evidence }) {
         </span>
       </div>
     </li>
+  )
+}
+
+function RelativeContrast({ evidence }: { evidence: Evidence }) {
+  const note = relativeContrastNote(evidence)
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          className="w-fit text-[13px] leading-4 text-text-1 underline decoration-hairline-strong decoration-dotted underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        >
+          <span>{relativeContrast(evidence)}</span>
+          <span className="sr-only">. {note}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="bottom">{note}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function PositionSourceBadge({ source }: { source: PositionSource }) {
+  const badge = (
+    <Badge
+      variant="outline"
+      tabIndex={source.siteName ? 0 : undefined}
+      className="h-4 rounded-[2px] border-hairline-strong px-1 text-[11px] font-normal text-text-2"
+    >
+      <span>{source.label}</span>
+      {source.siteName && <span className="sr-only">, {source.siteName}</span>}
+    </Badge>
+  )
+  if (!source.siteName) return badge
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{badge}</TooltipTrigger>
+      <TooltipContent side="bottom">{source.siteName}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+function GroundPosition({ evidence }: { evidence: Evidence }) {
+  const source = positionSource(evidence)
+  return (
+    <span className="flex items-center gap-1.5 pt-0.5 text-xs leading-4 text-text-2">
+      <span>Position {formatUncertainty(evidence.position_uncertainty_m)}</span>
+      {source && <PositionSourceBadge source={source} />}
+    </span>
   )
 }
 
@@ -86,6 +146,8 @@ function GroundRow({ lead, count, onCropExpired, onOpenCrop }: GroundRowProps) {
         {measures && (
           <span className="text-[13px] leading-4 text-text-1">{measures}</span>
         )}
+        {isRelativeContrast(lead) && <RelativeContrast evidence={lead} />}
+        <GroundPosition evidence={lead} />
         <span className="truncate pt-0.5 text-xs leading-4 text-text-2">
           {groundSource(lead)} · {formatUtcClock(lead.observed_at)}
           {earlier > 0 && ` · ${earlier} earlier`}
