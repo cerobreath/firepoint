@@ -4,10 +4,11 @@ import { type ReactNode, useState } from "react"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { DEFAULT_COLOR_SCHEME, THEME_STORAGE_KEY } from "@/hooks/use-app-theme"
+import { DEFAULT_COLOR_SCHEME } from "@/hooks/use-app-theme"
 import { LiveStreamProvider } from "@/lib/live-stream"
 import { MotionProvider } from "@/lib/motion-provider"
 import { createQueryClient } from "@/lib/react-query"
+import { THEME_STORAGE_KEY } from "@/lib/theme-bootstrap"
 
 export function AppProvider({
   children,

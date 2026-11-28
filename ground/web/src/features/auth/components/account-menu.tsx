@@ -1,4 +1,4 @@
-import { ChevronDown, Moon, Sun } from "lucide-react"
+import { ChevronDown, Monitor, Moon, Sun } from "lucide-react"
 import { useId } from "react"
 
 import { Button } from "@/components/ui/button"
@@ -11,19 +11,20 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import { type AppTheme, useAppTheme } from "@/hooks/use-app-theme"
+import { type ThemePreference, useAppTheme } from "@/hooks/use-app-theme"
 import { useWhoami } from "@/lib/api/auth/get-whoami"
 import { cn } from "@/lib/utils"
 
 import { useLeaveSession } from "../hooks/use-leave-session"
 import { monogramOf, roleLabelOf } from "../utils/monogram"
 
-const THEMES: { value: AppTheme; label: string; Icon: typeof Sun }[] = [
+const THEMES: { value: ThemePreference; label: string; Icon: typeof Sun }[] = [
   { value: "day", label: "Day", Icon: Sun },
   { value: "night", label: "Night", Icon: Moon },
+  { value: "system", label: "System", Icon: Monitor },
 ]
 
-const isAppTheme = (value: string): value is AppTheme =>
+const isThemePreference = (value: string): value is ThemePreference =>
   THEMES.some((theme) => theme.value === value)
 
 const MENU_ITEM =
@@ -39,7 +40,7 @@ export function AccountMenu({
   nameClassName,
 }: AccountMenuProps) {
   const whoami = useWhoami()
-  const { theme, setTheme } = useAppTheme()
+  const { preference, setTheme } = useAppTheme()
   const { leave, switchAccount, pending } = useLeaveSession()
   const themeLabelId = useId()
 
@@ -73,7 +74,7 @@ export function AccountMenu({
       <DropdownMenuContent
         align="end"
         sideOffset={8}
-        className="w-60 rounded-xs border border-hairline-strong bg-surface-2 px-0 py-1 shadow-none ring-0"
+        className="w-[280px] rounded-xs border border-hairline-strong bg-surface-2 px-0 py-1 shadow-none ring-0"
       >
         <DropdownMenuLabel className="flex flex-col gap-0.5 px-4 pt-2.5 pb-3 font-normal">
           <span className="text-[15px] text-text-1">{name}</span>
@@ -88,8 +89,10 @@ export function AccountMenu({
           </span>
           <ToggleGroup
             type="single"
-            value={theme}
-            onValueChange={(value) => isAppTheme(value) && setTheme(value)}
+            value={preference}
+            onValueChange={(value) =>
+              isThemePreference(value) && setTheme(value)
+            }
             aria-labelledby={themeLabelId}
             spacing={0}
             className="h-7 gap-0.5 rounded-xs border border-hairline p-0.5"

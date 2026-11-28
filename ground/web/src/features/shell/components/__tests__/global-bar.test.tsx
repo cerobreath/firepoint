@@ -1,9 +1,9 @@
 import userEvent from "@testing-library/user-event"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { THEME_STORAGE_KEY } from "@/hooks/use-app-theme"
 import { getOperatorToken } from "@/lib/auth"
 import { assignLocation } from "@/lib/navigation"
+import { THEME_STORAGE_KEY } from "@/lib/theme-bootstrap"
 import { createDevice } from "@/testing/data-generators"
 import {
   FakeEventSource,
@@ -177,11 +177,16 @@ describe("global-search", () => {
 })
 
 describe("account-menu", () => {
-  it("shows the operator role and switches the theme to day, persisted", async () => {
+  it("shows the operator role, starts on the system theme and switches to day, persisted", async () => {
     renderApp("/list")
     await openAccountMenu()
     const menu = await screen.findByRole("menu")
     expect(within(menu).getByText("Operator")).toBeInTheDocument()
+    expect(within(menu).getByRole("radio", { name: "System" })).toHaveAttribute(
+      "data-state",
+      "on"
+    )
+    await userEvent.click(within(menu).getByRole("radio", { name: "Night" }))
     expect(document.documentElement).toHaveClass("dark")
     await userEvent.click(within(menu).getByRole("radio", { name: "Day" }))
     expect(document.documentElement).toHaveClass("light")
