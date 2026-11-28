@@ -18,7 +18,8 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import type { QueueFilter } from "@/config/paths"
+import { type QueueFilter, statusOfFilter } from "@/config/paths"
+import { useCandidates } from "@/lib/api/candidates/get-candidates"
 import type { MonteCarlo } from "@/types/api"
 import {
   formatUtc,
@@ -27,8 +28,6 @@ import {
   SENSOR_LABEL,
   STATUS_LABEL,
 } from "@/utils/format"
-
-import { useCandidates } from "../api/get-candidates"
 
 const FILTERS: { value: QueueFilter; label: string }[] = [
   { value: "pending_review", label: "Pending" },
@@ -68,7 +67,7 @@ export function CandidateQueue({
   onFilterChange,
   onSelect,
 }: CandidateQueueProps) {
-  const candidates = useCandidates({ filter })
+  const candidates = useCandidates({ status: statusOfFilter(filter) })
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

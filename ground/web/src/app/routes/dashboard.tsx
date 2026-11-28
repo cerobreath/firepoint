@@ -3,19 +3,19 @@ import { useSearchParams } from "react-router"
 
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
-import { type QueueFilter } from "@/config/paths"
+import { type QueueFilter, statusOfFilter } from "@/config/paths"
 import { team } from "@/config/team"
-import { useWhoami } from "@/features/auth/api/get-whoami"
 import { AccountChip } from "@/features/auth/components/account-chip"
 import { canReview } from "@/features/auth/utils/roles"
-import { useCandidates } from "@/features/candidates/api/get-candidates"
 import { CandidateDetail } from "@/features/candidates/components/candidate-detail"
 import { CandidateQueue } from "@/features/candidates/components/candidate-queue"
 import { DeviceStatus } from "@/features/devices/components/device-status"
 import { SituationMap } from "@/features/map/components/situation-map"
 import { StatsSummary } from "@/features/stats/components/stats-summary"
-import { useSurface } from "@/features/surface/api/get-surface"
 import { TeamDialog } from "@/features/team/components/team-dialog"
+import { useWhoami } from "@/lib/api/auth/get-whoami"
+import { useCandidates } from "@/lib/api/candidates/get-candidates"
+import { useSurface } from "@/lib/api/surface/get-surface"
 
 import { useLiveState } from "../provider"
 
@@ -34,7 +34,7 @@ export default function DashboardRoute() {
     : "pending_review"
   const selected = params.get("candidate")
 
-  const candidates = useCandidates({ filter })
+  const candidates = useCandidates({ status: statusOfFilter(filter) })
   const surface = useSurface()
   const whoami = useWhoami()
   const live = useLiveState()

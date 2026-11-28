@@ -147,7 +147,7 @@ describe("ESLint enforces the same contract (second, independent layer)", () => 
     [
       "cross-feature",
       "src/features/map/components/situation-map.tsx",
-      `import { useCandidates } from "@/features/candidates/api/get-candidates"\nexport const x = useCandidates`,
+      `import { CandidateQueue } from "@/features/candidates/components/candidate-queue"\nexport const x = CandidateQueue`,
       "import-x/no-restricted-paths",
     ],
     [
@@ -159,7 +159,7 @@ describe("ESLint enforces the same contract (second, independent layer)", () => 
     [
       "shared -> feature",
       "src/lib/api-client.ts",
-      `import { useCandidates } from "@/features/candidates/api/get-candidates"\nexport const x = useCandidates`,
+      `import { CandidateQueue } from "@/features/candidates/components/candidate-queue"\nexport const x = CandidateQueue`,
       "import-x/no-restricted-paths",
     ],
     [

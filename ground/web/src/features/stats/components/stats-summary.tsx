@@ -1,7 +1,6 @@
 import { Skeleton } from "@/components/ui/skeleton"
+import { useStats } from "@/lib/api/stats/get-stats"
 import { timeAgo } from "@/utils/format"
-
-import { useStats } from "../api/get-stats"
 
 export function StatsSummary() {
   const stats = useStats()

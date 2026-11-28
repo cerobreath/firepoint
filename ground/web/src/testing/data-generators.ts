@@ -1,8 +1,10 @@
 import type {
+  AuditEntry,
   Candidate,
   CandidateProperties,
   Device,
   Evidence,
+  Feed,
   Stats,
   Surface,
 } from "@/types/api"
@@ -63,6 +65,8 @@ export const createCandidate = (
     mc_at: "2026-11-27T23:30:00+00:00",
     evidence: [createEvidence()],
     reviews: [],
+    active: true,
+    superseded_by: null,
     ...over,
   }
   return {
@@ -79,6 +83,9 @@ export const createDevice = (over: Partial<Device> = {}): Device => ({
   created_at: "2026-11-27T23:12:00+00:00",
   revoked_at: null,
   last_seen_at: new Date().toISOString(),
+  last_heartbeat_at: new Date().toISOString(),
+  heartbeat_age_s: 4,
+  state: "online",
   evidence_24h: 97,
   ...over,
 })
@@ -87,6 +94,8 @@ export const createStats = (over: Partial<Stats> = {}): Stats => ({
   evidence: 316,
   candidates: 39,
   pending: 38,
+  confirmed: 1,
+  rejected: 0,
   rejects: 0,
   outbox: 0,
   last_ingest: new Date().toISOString(),
@@ -98,3 +107,29 @@ export const emptySurface: Surface = {
   meta: {},
   features: [],
 }
+
+export const createFeed = (over: Partial<Feed> = {}): Feed => ({
+  sensor: "sentinel-1",
+  last_observed_at: new Date(Date.now() - 10 * 3600_000).toISOString(),
+  observations_in_window: 12,
+  last_import_at: new Date(Date.now() - 9 * 3600_000).toISOString(),
+  expected_revisit_h: 24,
+  timeliness_h: 12,
+  state: "ok",
+  ...over,
+})
+
+export const createAuditEntry = (
+  over: Partial<AuditEntry> = {}
+): AuditEntry => ({
+  seq: 1,
+  at: "2026-11-28T14:58:00.000Z",
+  actor: "Denys Lysenok",
+  from_status: "pending_review",
+  to_status: "confirmed",
+  candidate_key: "11111111-1111-4111-8111-111111111111",
+  candidate_rank: 1,
+  note: null,
+  hash: "a".repeat(64),
+  ...over,
+})

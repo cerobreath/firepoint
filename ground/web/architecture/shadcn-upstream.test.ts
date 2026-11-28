@@ -23,9 +23,9 @@ describe("shadcn registry", () => {
         timeout: 120_000,
       }
     )
-    const files = [...out.matchAll(/^│[ \t]+([=~+])[ \t]+(src\/\S+)[ \t]+(.+)$/gm)].map(
-      ([, mark, file, state]) => ({ mark, file, state: state.trim() })
-    )
+    const files = [
+      ...out.matchAll(/^│[ \t]+([=~+])[ \t]+(src\/\S+)[ \t]+(.+)$/gm),
+    ].map(([, mark, file, state]) => ({ mark, file, state: state.trim() }))
     expect(files.length, out).toBeGreaterThanOrEqual(lock.registryItems.length)
     const drift = files.filter(
       (f) => f.mark !== "=" || !f.state.startsWith("skip")

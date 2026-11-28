@@ -3,6 +3,10 @@ import { safeReturnTo } from "@/utils/return-to"
 
 export type QueueFilter = ReviewStatus | "all"
 
+export const statusOfFilter = (
+  filter: QueueFilter
+): ReviewStatus | undefined => (filter === "all" ? undefined : filter)
+
 export const paths = {
   dashboard: {
     path: "/",

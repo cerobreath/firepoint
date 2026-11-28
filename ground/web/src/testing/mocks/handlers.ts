@@ -14,6 +14,8 @@ export const entraOperator: Whoami = {
   email: "operator@example.org",
   roles: ["reader", "writer"],
   via: "entra",
+  kind: "operator",
+  can_review: true,
 }
 
 export const tokenOperator: Whoami = {
@@ -21,6 +23,8 @@ export const tokenOperator: Whoami = {
   email: null,
   roles: ["reader", "writer"],
   via: "token",
+  kind: "operator",
+  can_review: true,
 }
 
 export const LOGOUT_URL = "https://login.example.org/logout"

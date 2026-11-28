@@ -3,11 +3,10 @@ import { useNavigate } from "react-router"
 
 import { Button } from "@/components/ui/button"
 import { paths } from "@/config/paths"
+import { useWhoami } from "@/lib/api/auth/get-whoami"
+import { useSignOut } from "@/lib/api/auth/sign-out"
 import { setOperatorToken } from "@/lib/auth"
 import { assignLocation } from "@/lib/navigation"
-
-import { useWhoami } from "../api/get-whoami"
-import { useSignOut } from "../api/sign-out"
 
 export function AccountChip() {
   const whoami = useWhoami()

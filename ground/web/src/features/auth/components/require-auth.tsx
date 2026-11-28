@@ -12,10 +12,10 @@ import {
 } from "@/components/ui/empty"
 import { Spinner } from "@/components/ui/spinner"
 import { paths } from "@/config/paths"
+import { useWhoami } from "@/lib/api/auth/get-whoami"
+import { authKeys } from "@/lib/api/auth/keys"
 import { isUnauthorized } from "@/lib/api-error"
 import { onUnauthorized } from "@/lib/auth"
-
-import { useWhoami, whoamiQueryKeyRoot } from "../api/get-whoami"
 
 export function RequireAuth({ children }: { children: ReactNode }) {
   const whoami = useWhoami()
@@ -26,7 +26,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     () =>
       onUnauthorized(() =>
         queryClient.invalidateQueries({
-          queryKey: whoamiQueryKeyRoot,
+          queryKey: authKeys.whoamiRoot,
           predicate: (query) => query.state.status === "success",
         })
       ),

@@ -27,6 +27,11 @@ import { Separator } from "@/components/ui/separator"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
+import { useCandidate } from "@/lib/api/candidates/get-candidate"
+import {
+  isReviewConflict,
+  useReviewCandidate,
+} from "@/lib/api/candidates/review-candidate"
 import type { Evidence, MonteCarlo, ReviewStatus } from "@/types/api"
 import {
   formatUtc,
@@ -36,9 +41,6 @@ import {
   SENSOR_NAME,
   STATUS_LABEL,
 } from "@/utils/format"
-
-import { useCandidate } from "../api/get-candidate"
-import { isReviewConflict, useReviewCandidate } from "../api/review-candidate"
 
 type CandidateDetailProps = {
   candidateKey: string

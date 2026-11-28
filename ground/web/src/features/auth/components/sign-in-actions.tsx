@@ -1,8 +1,7 @@
 import { useState } from "react"
 
 import { Button } from "@/components/ui/button"
-
-import { useAuthConfig } from "../api/get-auth-config"
+import { useAuthConfig } from "@/lib/api/auth/get-auth-config"
 
 import { AccessTokenForm } from "./access-token-form"
 import { MicrosoftSignInButton } from "./microsoft-sign-in-button"

@@ -3,10 +3,10 @@ import { Navigate, useNavigate, useSearchParams } from "react-router"
 import brandMark from "@/assets/sign-in/emergencysky-mark.svg"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { paths } from "@/config/paths"
-import { useWhoami } from "@/features/auth/api/get-whoami"
 import { SignInActions } from "@/features/auth/components/sign-in-actions"
 import { SignInHero } from "@/features/auth/components/sign-in-hero"
 import { signInErrorMessage } from "@/features/auth/utils/sign-in-error"
+import { useWhoami } from "@/lib/api/auth/get-whoami"
 import { safeReturnTo } from "@/utils/return-to"
 
 const ENTER =

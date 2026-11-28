@@ -1,8 +1,10 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { api, parse } from "@/lib/api-client"
+import { api, type ApiError, parse } from "@/lib/api-client"
 import type { QueryConfig } from "@/lib/react-query"
 import { type AuthConfig, authConfigSchema } from "@/types/api"
+
+import { authKeys } from "./keys"
 
 export const getAuthConfig = async (): Promise<AuthConfig> =>
   parse(
@@ -11,8 +13,8 @@ export const getAuthConfig = async (): Promise<AuthConfig> =>
   )
 
 export const getAuthConfigQueryOptions = () =>
-  queryOptions({
-    queryKey: ["auth-config"],
+  queryOptions<AuthConfig, ApiError>({
+    queryKey: authKeys.config,
     queryFn: getAuthConfig,
     retry: false,
     staleTime: Infinity,

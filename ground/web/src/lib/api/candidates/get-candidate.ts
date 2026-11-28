@@ -1,15 +1,20 @@
 import { queryOptions, useQuery } from "@tanstack/react-query"
 
-import { api, parse } from "@/lib/api-client"
+import { api, type ApiError, parse } from "@/lib/api-client"
 import type { QueryConfig } from "@/lib/react-query"
-import { type Candidate, candidateSchema } from "@/types/api"
+import { type CandidateDetail, candidateDetailSchema } from "@/types/api"
 
-export const getCandidate = async (key: string): Promise<Candidate> =>
-  parse(candidateSchema, await api.get(`/api/v1/candidates/${key}`))
+import { candidateKeys } from "./keys"
+
+export const getCandidate = async (key: string): Promise<CandidateDetail> =>
+  parse(
+    candidateDetailSchema,
+    await api.get(`/api/v1/candidates/${encodeURIComponent(key)}`)
+  )
 
 export const getCandidateQueryOptions = (key: string) =>
-  queryOptions({
-    queryKey: ["candidate", key],
+  queryOptions<CandidateDetail, ApiError>({
+    queryKey: candidateKeys.detail(key),
     queryFn: () => getCandidate(key),
   })
 

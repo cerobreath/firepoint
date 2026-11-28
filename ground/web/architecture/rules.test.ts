@@ -302,6 +302,12 @@ export const useReviewCandidate = () => useMutation({ mutationFn: reviewCandidat
         project({
           "src/features/c/api/get-candidates.ts": goodQuery,
           "src/features/c/api/review-candidate.ts": goodMutation,
+          "src/lib/api/c/get-candidates.ts": goodQuery,
+          "src/lib/api/c/keys.ts": `export const candidateKeys = { all: ["c"] as const }`,
+          "src/lib/api/r/get-reviews.ts": goodQuery
+            .replace(/getCandidates/g, "getReviews")
+            .replace(/useCandidates/g, "useReviews")
+            .replace("queryOptions({", "infiniteQueryOptions({"),
         })
       )
     ).toEqual([])
@@ -338,6 +344,16 @@ export const useReviewCandidate = () => useMutation({ mutationFn: reviewCandidat
         "useMutation({ mutationFn: reviewCandidate })",
         "null"
       ),
+    ],
+    [
+      "shared api file with a bad name",
+      "src/lib/api/c/candidates.ts",
+      goodQuery,
+    ],
+    [
+      "keys.ts without a key factory",
+      "src/lib/api/c/keys.ts",
+      `export const all = ["c"]`,
     ],
   ])("rejects %s", (_n, f, src) => {
     expect(rules(checkApiLayer(project({ [f]: src })))).toContain("api-layer")

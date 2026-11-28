@@ -9,9 +9,9 @@ import {
   FieldLabel,
 } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
+import { getWhoami } from "@/lib/api/auth/get-whoami"
+import { authKeys } from "@/lib/api/auth/keys"
 import { getOperatorToken, setOperatorToken } from "@/lib/auth"
-
-import { getWhoami, whoamiQueryKeyRoot } from "../api/get-whoami"
 
 const MIN_TOKEN_LENGTH = 16
 
@@ -34,7 +34,7 @@ export function AccessTokenForm({ onSignedIn }: { onSignedIn: () => void }) {
       const me = await getWhoami()
       if (me.via !== "token") throw new Error("not a token principal")
       setError(null)
-      await queryClient.invalidateQueries({ queryKey: whoamiQueryKeyRoot })
+      await queryClient.invalidateQueries({ queryKey: authKeys.whoamiRoot })
       onSignedIn()
     } catch {
       setOperatorToken(previous)

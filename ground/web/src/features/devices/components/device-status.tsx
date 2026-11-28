@@ -4,16 +4,22 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { useDevices } from "@/lib/api/devices/get-devices"
 import { timeAgo } from "@/utils/format"
 
-import { useDevices } from "../api/get-devices"
-
-const health = (lastSeen: string | null, revoked: string | null, now: number) => {
+const health = (
+  lastSeen: string | null,
+  revoked: string | null,
+  now: number
+) => {
   if (revoked) return { label: "revoked", variant: "destructive" as const }
   if (!lastSeen) return { label: "never reported", variant: "outline" as const }
   const age = (now - new Date(lastSeen).getTime()) / 1000
   if (age < 120) return { label: "alerting", variant: "secondary" as const }
-  return { label: `last alert ${timeAgo(lastSeen, now)}`, variant: "outline" as const }
+  return {
+    label: `last alert ${timeAgo(lastSeen, now)}`,
+    variant: "outline" as const,
+  }
 }
 
 export function DeviceStatus() {

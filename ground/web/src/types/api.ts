@@ -80,12 +80,27 @@ export const candidatePropertiesSchema = z.object({
   status: reviewStatusSchema,
   status_changed_at: z.string(),
   revision: z.number(),
+  created_at: z.string().optional(),
+  updated_at: z.string().optional(),
   mc: monteCarloSchema.nullable(),
   mc_at: z.string().nullable(),
   evidence: z.array(evidenceSchema),
   reviews: z.array(reviewEntrySchema).optional(),
+  active: z.boolean().optional(),
+  superseded_by: z.string().nullable().optional(),
 })
 export type CandidateProperties = z.infer<typeof candidatePropertiesSchema>
+
+export const candidateDetailPropertiesSchema = candidatePropertiesSchema.extend(
+  {
+    reviews: z.array(reviewEntrySchema),
+    active: z.boolean(),
+    superseded_by: z.string().nullable(),
+  }
+)
+export type CandidateDetailProperties = z.infer<
+  typeof candidateDetailPropertiesSchema
+>
 
 export const candidateSchema = z.object({
   type: z.literal("Feature"),
@@ -95,8 +110,14 @@ export const candidateSchema = z.object({
 })
 export type Candidate = z.infer<typeof candidateSchema>
 
+export const candidateDetailSchema = candidateSchema.extend({
+  properties: candidateDetailPropertiesSchema,
+})
+export type CandidateDetail = z.infer<typeof candidateDetailSchema>
+
 export const candidateCollectionSchema = z.object({
   type: z.literal("FeatureCollection"),
+  schema_version: z.number().optional(),
   features: z.array(candidateSchema),
 })
 export type CandidateCollection = z.infer<typeof candidateCollectionSchema>
@@ -118,6 +139,7 @@ export const surfaceSchema = z.object({
       cell_area_m2: z.number(),
       cells: z.number(),
       evidence: z.number(),
+      seconds: z.number(),
       computed_at: z.string(),
     })
     .partial(),
@@ -136,12 +158,55 @@ export const surfaceSchema = z.object({
 })
 export type Surface = z.infer<typeof surfaceSchema>
 
+export const deviceStateSchema = z.enum([
+  "online",
+  "degraded",
+  "offline",
+  "revoked",
+])
+export type DeviceState = z.infer<typeof deviceStateSchema>
+
+export const deviceDiagnosticsSchema = z.object({
+  device_id: z.string(),
+  version: z.string(),
+  fps: z.number(),
+  latency_ms_p95: z.number().nullable(),
+  link: z.enum(["up", "down", "none", "?"]),
+  queue_pending: z.number(),
+  camera_moves: z.number(),
+  active_tracks: z.number(),
+  last_frame_age_s: z.number().nullable(),
+  sync_online: z.boolean().nullable(),
+  site: z
+    .object({
+      lat: z.number(),
+      lon: z.number(),
+      uncertainty_m: z.number(),
+      source: z.string(),
+    })
+    .nullable()
+    .optional(),
+  platform: z.string(),
+  suppressed: z.object({
+    repeats: z.number(),
+    residual_heat: z.number(),
+    reflection: z.number(),
+    weak: z.number(),
+    ground_repeats: z.number(),
+  }),
+})
+export type DeviceDiagnostics = z.infer<typeof deviceDiagnosticsSchema>
+
 export const deviceSchema = z.object({
   device_id: z.string(),
   label: z.string().nullable(),
   created_at: z.string(),
   revoked_at: z.string().nullable(),
   last_seen_at: z.string().nullable(),
+  last_heartbeat_at: z.string().nullable(),
+  heartbeat_age_s: z.number().nullable(),
+  state: deviceStateSchema,
+  status: deviceDiagnosticsSchema.nullable().optional(),
   evidence_24h: z.number(),
 })
 export type Device = z.infer<typeof deviceSchema>
@@ -150,11 +215,59 @@ export const statsSchema = z.object({
   evidence: z.number(),
   candidates: z.number(),
   pending: z.number(),
+  confirmed: z.number(),
+  rejected: z.number(),
   rejects: z.number(),
   outbox: z.number(),
   last_ingest: z.string().nullable(),
 })
 export type Stats = z.infer<typeof statsSchema>
+
+export const satelliteSensorSchema = z.enum([
+  "sentinel-1",
+  "sentinel-2",
+  "sentinel-3",
+])
+export type SatelliteSensor = z.infer<typeof satelliteSensorSchema>
+
+export const feedStateSchema = z.enum(["ok", "overdue", "unknown"])
+export type FeedState = z.infer<typeof feedStateSchema>
+
+export const feedSchema = z.object({
+  sensor: satelliteSensorSchema,
+  last_observed_at: z.string().nullable(),
+  observations_in_window: z.number(),
+  last_import_at: z.string().nullable(),
+  expected_revisit_h: z.number(),
+  timeliness_h: z.number(),
+  state: feedStateSchema,
+})
+export type Feed = z.infer<typeof feedSchema>
+
+export const auditEntrySchema = z.object({
+  seq: z.number(),
+  at: z.string(),
+  actor: z.string(),
+  from_status: reviewStatusSchema,
+  to_status: reviewStatusSchema,
+  candidate_key: z.string(),
+  candidate_rank: z.number().nullable(),
+  note: z.string().nullable(),
+  hash: z.string(),
+})
+export type AuditEntry = z.infer<typeof auditEntrySchema>
+
+export const auditPageSchema = z.object({
+  items: z.array(auditEntrySchema),
+  next_before: z.number().nullable(),
+})
+export type AuditPage = z.infer<typeof auditPageSchema>
+
+export const auditHeadSchema = z.object({
+  seq: z.number(),
+  hash: z.string(),
+})
+export type AuditHead = z.infer<typeof auditHeadSchema>
 
 export const principalViaSchema = z.enum(["entra", "token"])
 export type PrincipalVia = z.infer<typeof principalViaSchema>
@@ -164,6 +277,8 @@ export const whoamiSchema = z.object({
   email: z.string().nullable(),
   roles: z.array(z.string()),
   via: principalViaSchema,
+  kind: z.literal("operator"),
+  can_review: z.boolean(),
 })
 export type Whoami = z.infer<typeof whoamiSchema>
 

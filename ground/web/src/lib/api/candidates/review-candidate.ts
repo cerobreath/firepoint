@@ -9,6 +9,11 @@ import {
   reviewStatusSchema,
 } from "@/types/api"
 
+import { reviewKeys } from "../reviews/keys"
+import { statsKeys } from "../stats/keys"
+
+import { candidateKeys } from "./keys"
+
 export const reviewCandidateInputSchema = z.object({
   status: reviewStatusSchema,
   note: z.string().max(2000).nullable(),
@@ -16,6 +21,13 @@ export const reviewCandidateInputSchema = z.object({
 })
 
 export type ReviewCandidateInput = z.infer<typeof reviewCandidateInputSchema>
+
+export type ReviewConflictError = ApiError & { status: 409 }
+
+export const isReviewConflict = (
+  error: unknown
+): error is ReviewConflictError =>
+  error instanceof ApiError && error.status === 409
 
 export const reviewCandidate = async ({
   candidateKey,
@@ -27,7 +39,7 @@ export const reviewCandidate = async ({
   parse(
     reviewResultSchema,
     await api.post(
-      `/api/v1/candidates/${candidateKey}/review`,
+      `/api/v1/candidates/${encodeURIComponent(candidateKey)}/review`,
       reviewCandidateInputSchema.parse(data)
     )
   )
@@ -40,26 +52,29 @@ export const useReviewCandidate = ({
   mutationConfig,
 }: UseReviewCandidateOptions = {}) => {
   const queryClient = useQueryClient()
-  const { onSuccess, onError, ...restConfig } = mutationConfig || {}
+  const { onSuccess, onError, ...restConfig } = mutationConfig ?? {}
   return useMutation({
     onSuccess: (...args) => {
-      queryClient.invalidateQueries({ queryKey: ["candidates"] })
+      const [, { candidateKey }] = args
+      queryClient.invalidateQueries({ queryKey: candidateKeys.lists() })
       queryClient.invalidateQueries({
-        queryKey: ["candidate", args[1].candidateKey],
+        queryKey: candidateKeys.detail(candidateKey),
       })
-      queryClient.invalidateQueries({ queryKey: ["stats"] })
+      queryClient.invalidateQueries({ queryKey: statsKeys.all })
+      queryClient.invalidateQueries({ queryKey: reviewKeys.all })
       onSuccess?.(...args)
     },
     onError: (...args) => {
-      queryClient.invalidateQueries({
-        queryKey: ["candidate", args[1].candidateKey],
-      })
+      const [error, { candidateKey }] = args
+      if (isReviewConflict(error)) {
+        queryClient.invalidateQueries({
+          queryKey: candidateKeys.detail(candidateKey),
+        })
+        queryClient.invalidateQueries({ queryKey: candidateKeys.lists() })
+      }
       onError?.(...args)
     },
     ...restConfig,
     mutationFn: reviewCandidate,
   })
 }
-
-export const isReviewConflict = (error: unknown) =>
-  error instanceof ApiError && error.status === 409
