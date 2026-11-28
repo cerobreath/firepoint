@@ -25,8 +25,9 @@ import {
 import {
   BASEMAP_ATTRIBUTION,
   type Basemap,
-  baseLayer,
-  basemapSource,
+  basemapLayerVisibility,
+  basemapSprite,
+  createBasemapErrorReporter,
   dimColor,
   HEAT_PAINT,
   heatLayerId,
@@ -38,6 +39,7 @@ import {
 } from "../utils/map-style"
 import { MarkerHosts } from "../utils/marker-hosts"
 import { mergeMarkers, type ProjectedMarker } from "../utils/marker-merge"
+import { registerPmtilesProtocol } from "../utils/pmtiles-protocol"
 import { scaleBarFor } from "../utils/scale-bar"
 
 import { MapLayerControl } from "./map-layer-control"
@@ -47,6 +49,7 @@ import { MapStatusBar } from "./map-status-bar"
 import { MapZoomRail } from "./map-zoom-rail"
 
 maplibregl.setWorkerUrl(workerUrl)
+registerPmtilesProtocol(maplibregl.addProtocol)
 
 const INITIAL_CENTER: [number, number] = [30.6, 50.3]
 const INITIAL_ZOOM = 8.7
@@ -179,7 +182,7 @@ export function SituationMap({
     if (!container.current) return
     const instance = new maplibregl.Map({
       container: container.current,
-      style: initialStyle("satellite"),
+      style: initialStyle("satellite", window.location.origin),
       center: INITIAL_CENTER,
       zoom: INITIAL_ZOOM,
       attributionControl: false,
@@ -258,6 +261,7 @@ export function SituationMap({
       syncView()
       settle()
     })
+    instance.on("error", createBasemapErrorReporter())
     instance.on("move", syncView)
     instance.on("resize", syncView)
     instance.on("resize", settle)
@@ -327,10 +331,9 @@ export function SituationMap({
   useEffect(() => {
     if (!map || shownBasemap.current === basemap) return
     shownBasemap.current = basemap
-    map.removeLayer(LAYER.base)
-    map.removeSource(SOURCE.base)
-    map.addSource(SOURCE.base, basemapSource(basemap))
-    map.addLayer(baseLayer(), LAYER.dim)
+    map.setSprite(basemapSprite(basemap, window.location.origin))
+    for (const { id, visibility } of basemapLayerVisibility(basemap))
+      map.setLayoutProperty(id, "visibility", visibility)
   }, [map, basemap])
 
   useEffect(() => {
