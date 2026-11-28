@@ -8,6 +8,7 @@ import {
 } from "@/features/queue/components/queue-panel"
 import { useWorkspaceParams } from "@/features/queue/hooks/use-workspace-params"
 import { buildQueueEntries, leadOf } from "@/features/queue/utils/queue-entries"
+import { usePrefetchCandidateDetails } from "@/hooks/use-prefetch-candidate-details"
 import { useSearchQuery } from "@/hooks/use-search-query"
 import { useCandidates } from "@/lib/api/candidates/get-candidates"
 import { useStats } from "@/lib/api/stats/get-stats"
@@ -41,6 +42,12 @@ export default function DashboardRoute() {
   const [workspace, update] = useWorkspaceParams()
   const [query, setQuery] = useSearchQuery()
   const candidates = useCandidates()
+  usePrefetchCandidateDetails(
+    useMemo(
+      () => (candidates.data?.features ?? []).map((feature) => feature.id),
+      [candidates.data]
+    )
+  )
   const stats = useStats()
   const surface = useSurface()
 
