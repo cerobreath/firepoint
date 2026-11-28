@@ -2,6 +2,7 @@ import { type ReactNode, useRef } from "react"
 import { Link } from "react-router"
 
 import { paths } from "@/config/paths"
+import { cn } from "@/lib/utils"
 
 import { useFitToWidth } from "../hooks/use-fit-to-width"
 
@@ -31,10 +32,19 @@ function BrandMark() {
   )
 }
 
-const MARK_ONLY_LEVEL = 2
+const NARROWEST_LEVEL = 5
 
 export const ACCOUNT_NAME_FIT_CLASS =
-  "group-data-[fit=1]/bar:hidden group-data-[fit=2]/bar:hidden"
+  "group-data-[fit=1]/bar:hidden group-data-[fit=2]/bar:hidden group-data-[fit=3]/bar:hidden group-data-[fit=4]/bar:hidden group-data-[fit=5]/bar:hidden"
+const WORDMARK_FIT_CLASS =
+  "group-data-[fit=2]/bar:hidden group-data-[fit=3]/bar:hidden group-data-[fit=4]/bar:hidden group-data-[fit=5]/bar:hidden"
+const BRAND_GAP_FIT_CLASS =
+  "group-data-[fit=2]/bar:w-4 group-data-[fit=3]/bar:w-4 group-data-[fit=4]/bar:w-4 group-data-[fit=5]/bar:w-4"
+export const SEARCH_FIT_CLASS =
+  "group-data-[fit=3]/bar:hidden group-data-[fit=4]/bar:hidden group-data-[fit=5]/bar:hidden"
+export const CLOCK_FIT_CLASS =
+  "group-data-[fit=4]/bar:hidden group-data-[fit=5]/bar:hidden"
+export const DATA_AGE_FIT_CLASS = "group-data-[fit=5]/bar:hidden"
 
 type GlobalBarProps = {
   account: (nameClassName: string) => ReactNode
@@ -43,7 +53,7 @@ type GlobalBarProps = {
 export function GlobalBar({ account }: GlobalBarProps) {
   const bar = useRef<HTMLElement>(null)
   const status = useRef<HTMLDivElement>(null)
-  useFitToWidth(bar, status, MARK_ONLY_LEVEL)
+  useFitToWidth(bar, status, NARROWEST_LEVEL)
   return (
     <header
       ref={bar}
@@ -55,18 +65,29 @@ export function GlobalBar({ account }: GlobalBarProps) {
         className="flex shrink-0 items-center gap-2 outline-none focus-visible:underline"
       >
         <BrandMark />
-        <span className="text-base leading-5 font-bold whitespace-nowrap group-data-[fit=2]/bar:hidden">
+        <span
+          className={cn(
+            "text-base leading-5 font-bold whitespace-nowrap",
+            WORDMARK_FIT_CLASS
+          )}
+        >
           EmergencySky
         </span>
       </Link>
-      <div className="w-10 shrink-0 group-data-[fit=2]/bar:w-4" />
+      <div className={cn("w-10 shrink-0", BRAND_GAP_FIT_CLASS)} />
       <PrimaryNav />
       <div className="min-w-4 flex-1" />
-      <GlobalSearch />
+      <div className={cn("flex min-w-0 shrink", SEARCH_FIT_CLASS)}>
+        <GlobalSearch />
+      </div>
       <div className="min-w-4 flex-1" />
       <div ref={status} className="flex shrink-0 items-center gap-5">
-        <DataAge />
-        <UtcClock />
+        <div className={DATA_AGE_FIT_CLASS}>
+          <DataAge />
+        </div>
+        <div className={CLOCK_FIT_CLASS}>
+          <UtcClock />
+        </div>
         {account(ACCOUNT_NAME_FIT_CLASS)}
       </div>
     </header>

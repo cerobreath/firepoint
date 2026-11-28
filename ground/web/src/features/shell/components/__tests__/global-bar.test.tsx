@@ -361,6 +361,34 @@ describe("global-bar fit", () => {
     expect(document.body).not.toHaveClass("overflow-x-hidden")
   })
 
+  it("drops search, then the clock, then data age so a phone bar never scrolls sideways", async () => {
+    const NEEDED_AT_LEVEL = [1400, 1250, 1100, 800, 600, 380]
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        return this.tagName === "HEADER" ? 390 : 0
+      }
+    )
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(
+      function (this: HTMLElement) {
+        if (this.tagName !== "HEADER") return 0
+        return NEEDED_AT_LEVEL[Number(this.getAttribute("data-fit") ?? 0)]
+      }
+    )
+    renderApp("/list")
+    await screen.findByRole("button", { name: "Account: Olena Kovalenko" })
+    reportResize()
+    const bar = screen.getByRole("banner")
+    expect(bar).toHaveAttribute("data-fit", "5")
+    expect(
+      screen
+        .getByRole("searchbox")
+        .closest(".group-data-\\[fit\\=3\\]\\/bar\\:hidden")
+    ).not.toBeNull()
+    expect(
+      (await dataAge()).closest(".group-data-\\[fit\\=5\\]\\/bar\\:hidden")
+    ).not.toBeNull()
+  })
+
   it("keeps the full bar when everything fits", async () => {
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(
       function (this: HTMLElement) {
