@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router"
 import { Badge } from "@/components/ui/badge"
 import { Separator } from "@/components/ui/separator"
 import { type QueueFilter } from "@/config/paths"
+import { team } from "@/config/team"
 import { useWhoami } from "@/features/auth/api/get-whoami"
 import { SignInDialog } from "@/features/auth/components/sign-in-dialog"
 import { useCandidates } from "@/features/candidates/api/get-candidates"
@@ -13,6 +14,7 @@ import { DeviceStatus } from "@/features/devices/components/device-status"
 import { SituationMap } from "@/features/map/components/situation-map"
 import { StatsSummary } from "@/features/stats/components/stats-summary"
 import { useSurface } from "@/features/surface/api/get-surface"
+import { TeamDialog } from "@/features/team/components/team-dialog"
 
 import { useLiveState } from "../provider"
 
@@ -65,6 +67,9 @@ export default function DashboardRoute() {
             ground station
           </span>
         </span>
+        <span className="hidden text-sm whitespace-nowrap text-muted-foreground lg:inline">
+          {team.name}
+        </span>
         <Separator orientation="vertical" className="h-5" />
         <div className="hidden min-w-0 flex-1 md:block">
           <StatsSummary />
@@ -79,6 +84,7 @@ export default function DashboardRoute() {
           >
             {live}
           </Badge>
+          <TeamDialog />
           <SignInDialog />
         </div>
       </header>
