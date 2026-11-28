@@ -3,7 +3,7 @@ import { http, HttpResponse } from "msw"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { setOperatorToken } from "@/lib/auth"
-import { createEvidence } from "@/testing/data-generators"
+import { createEvidence, syntheticCandidates } from "@/testing/data-generators"
 import { db, resetDb } from "@/testing/mocks/handlers"
 import { server } from "@/testing/mocks/server"
 import { renderWithProviders, screen, waitFor } from "@/testing/test-utils"
@@ -13,7 +13,7 @@ import { CandidateDetail } from "../candidate-detail"
 const KEY = "11111111-1111-4111-8111-111111111111"
 
 beforeEach(() => {
-  resetDb()
+  resetDb({ candidates: syntheticCandidates() })
   setOperatorToken(null)
 })
 

@@ -1,11 +1,15 @@
 import userEvent from "@testing-library/user-event"
 import { http, HttpResponse } from "msw"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { syntheticCandidates } from "@/testing/data-generators"
+import { resetDb } from "@/testing/mocks/handlers"
 import { server } from "@/testing/mocks/server"
 import { renderWithProviders, screen, within } from "@/testing/test-utils"
 
 import { CandidateQueue } from "../candidate-queue"
+
+beforeEach(() => resetDb({ candidates: syntheticCandidates() }))
 
 const setup = (
   filter: "pending_review" | "all" | "rejected" = "pending_review"

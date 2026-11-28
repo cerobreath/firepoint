@@ -1,6 +1,7 @@
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { createDevice, syntheticCandidates } from "@/testing/data-generators"
 import { resetDb } from "@/testing/mocks/handlers"
 import { mapCalls } from "@/testing/mocks/maplibre"
 import { renderApp, screen, waitFor, within } from "@/testing/test-utils"
@@ -10,7 +11,10 @@ vi.mock("maplibre-gl", async () =>
 )
 
 beforeEach(() => {
-  resetDb()
+  resetDb({
+    candidates: syntheticCandidates(),
+    devices: [createDevice()],
+  })
   mapCalls.length = 0
 })
 
@@ -18,8 +22,8 @@ describe("dashboard route (stats-summary, device-status, situation-map)", () => 
   it("stats-summary and device-status show the ground station state", async () => {
     renderApp()
     const stats = await screen.findByLabelText("Queue statistics")
-    expect(stats).toHaveTextContent("39 candidates")
-    expect(stats).toHaveTextContent("38 pending")
+    expect(stats).toHaveTextContent("2 candidates")
+    expect(stats).toHaveTextContent("2 pending")
     expect(await screen.findByText("fp-edge-01 · alerting")).toBeInTheDocument()
   })
 

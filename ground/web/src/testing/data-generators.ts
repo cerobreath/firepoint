@@ -1,7 +1,7 @@
 import type {
   AuditEntry,
-  Candidate,
-  CandidateProperties,
+  CandidateDetail,
+  CandidateDetailProperties,
   Device,
   Evidence,
   Feed,
@@ -33,10 +33,10 @@ export const createEvidence = (over: Partial<Evidence> = {}): Evidence => ({
 })
 
 export const createCandidate = (
-  over: Partial<CandidateProperties> = {}
-): Candidate => {
+  over: Partial<CandidateDetailProperties> = {}
+): CandidateDetail => {
   const key = over.candidate_key ?? id("c")
-  const props: CandidateProperties = {
+  const props: CandidateDetailProperties = {
     candidate_key: key,
     fusion_id: id("f"),
     rank: 1,
@@ -76,6 +76,58 @@ export const createCandidate = (
     properties: props,
   }
 }
+
+export const SYNTHETIC_KEYS = [
+  "11111111-1111-4111-8111-111111111111",
+  "22222222-2222-4222-8222-222222222222",
+] as const
+
+export const syntheticCandidates = (): CandidateDetail[] => [
+  createCandidate({ rank: 1, candidate_key: SYNTHETIC_KEYS[0] }),
+  createCandidate({
+    rank: 2,
+    score: 62.9,
+    confidence: 0.94,
+    sensors: ["sentinel-2", "sentinel-3"],
+    candidate_key: SYNTHETIC_KEYS[1],
+    mc: {
+      draws: 200,
+      survival: 1,
+      top_n: 10,
+      top_n_rate: 0.05,
+      rank_p50: 24,
+    },
+  }),
+]
+
+export const createThermalEvidence = (over: Partial<Evidence> = {}): Evidence =>
+  createEvidence({
+    kind: "thermal_anomaly",
+    sensor: "thermal-ground",
+    observed_at: "2026-11-28T14:52:10+00:00",
+    confidence: 0.83,
+    magnitude: 6.4,
+    magnitude_unit: "z",
+    area_m2: null,
+    position_uncertainty_m: 25,
+    source: "device:fp-edge-01",
+    device_id: "fp-edge-01",
+    crop_url: "https://storage.example.org/crops/fp-edge-01-0001.jpg",
+    scene_ids: ["fp-edge-01/track/17/1795883530000"],
+    attrs: {
+      device_id: "fp-edge-01",
+      track_id: 17,
+      label: "hotspot",
+      bbox_xywh: [212, 140, 18, 14],
+      frame_wh: [640, 480],
+      hits: 9,
+      duration_s: 4.2,
+      position_source: "site+bearing",
+      platform: "pi5",
+      verified: "static",
+    },
+    ...over,
+  })
 
 export const createDevice = (over: Partial<Device> = {}): Device => ({
   device_id: "fp-edge-01",
