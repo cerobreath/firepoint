@@ -41,13 +41,16 @@ and DDE sharpens edges (intel `f272add2`). Pixel values are not temperatures. Th
    Merges and splits: when a track loses its blob because it merged with a nearby warm object or split
    off from it, the new track born there inherits the "already alerted mover" identity (a split passes
    one per fragment, largest first; a merge carries all). A moving fragment that carries it is not
-   alerted again; static fragments (a fire left behind) are judged by the rules below.
+   alerted again, nor is a static one whose peak contrast stays below 1.1x the person's (the person
+   standing still); hotter static fragments (a fire left behind) are judged by the rules below.
 7. Decisions per confirmed track:
    - moving -> alert, unless it is a **reflection**: weaker (<0.6 of a brighter track) and motion-locked
      to it, mirror allowed (LWIR glass/mirror reflections are specular: Liu & Vondrick 2023);
    - static -> observed 3 s, suppressed as **residual heat** if a Newton-cooling fit of ln(contrast) shows
      >10% loss, or if it was born where a person stood within 120 s and is not warming (provenance rule:
-     imprints can only cool, often too slowly to measure in 3 s);
+     imprints can only cool, often too slowly to measure in 3 s). The provenance rule applies only to a
+     patch whose peak contrast is below 0.8 of the contrast that person had there: an imprint cannot be
+     hotter than the body that heated it, while a fire or device left behind usually saturates;
    - anything weaker than z = 5 is shown in the preview and kept under watch: once its median per-frame
      peak stays at z >= 5 for 1 s it is verified again (same rules as above) and can alert;
    - a track that disappears before its decision keeps its place in the queue while it can still be
@@ -57,9 +60,12 @@ Why "relative anomaly" is legitimate: ASTM E1934 distinguishes **qualitative** t
 (anomalies without temperatures) from quantitative ones, and ANSI/NETA MTS rates findings by delta-T
 between similar components. The node performs a qualitative survey and reports contrast above the scene.
 
-Measured on the team Pi 5 (8 GB, no cooler) with the live camera: **~10 fps processed, 15-17 ms p50 per
-frame**, ~30% of one core. Recorded clips: 6 alerts each, all z >= 6; 7 imprints suppressed on clip60b;
-0 false camera moves on static clips.
+Measured on the team Pi 5 (8 GB, no cooler) with the live camera, at commit d48855a (before the
+2026-11-28 review fixes): **~10 fps processed, 15-17 ms p50 per frame**, ~30% of one core. Recorded clips:
+6 alerts each, all z >= 6; 7 imprints suppressed on clip60b; 0 false camera moves on static clips.
+The review fixes were checked on synthetic scenes only (`tests/test_edge.py`); re-run `replay` on the
+recorded clips to refresh these numbers. On x86 the fixes left detector latency unchanged on normal
+frames and add ~1.4 ms on frames where a warm region covers more than 25% of the view.
 
 ## Install on the Pi
 

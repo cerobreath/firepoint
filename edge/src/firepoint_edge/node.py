@@ -10,6 +10,7 @@ from collections import deque
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -22,9 +23,15 @@ from .locate import Locator, Placement
 from .pose import MavlinkPoseSource, PoseBuffer, PoseLog, load_pose_log
 from .store import Outbox
 from .sync import Syncer
-from .tracker import Track, Tracker
+from .tracker import Track, Tracker, overlap_of_smaller
 
 log = logging.getLogger(__name__)
+
+
+class Occupancy(NamedTuple):
+    bbox: tuple[int, int, int, int]
+    t: float
+    peak_z: float
 
 
 def _overlap(a, b) -> float:
@@ -197,7 +204,8 @@ class EdgeNode:
         self.suppressed_reflection = 0
         self.suppressed_continuation = 0
         self.mover_identities: dict[int, int] = {}
-        self.occupancy: list[tuple] = []
+        self.merged_movers: set[int] = set()
+        self.occupancy: list[Occupancy] = []
         self.dropped_transient = 0
         self.pending: dict[int, tuple[Track, float]] = {}
         self.weak_watch: dict[int, Track] = {}
@@ -278,6 +286,7 @@ class EdgeNode:
             self.pending.clear()
             self.weak_watch.clear()
             self.mover_identities.clear()
+            self.merged_movers.clear()
             self.regions.clear()
             self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
             return []
@@ -293,8 +302,8 @@ class EdgeNode:
         out = []
         for tr in self.trk.tracks.values():
             if tr.confirmed and tr.displacement() > self.cfg.static_px:
-                self.occupancy.append((tr.bbox, t_mono))
-        self.occupancy = [o for o in self.occupancy if t_mono - o[1] <= self.cfg.provenance_s]
+                self.occupancy.append(Occupancy(tr.bbox, t_mono, tr.hist[-1].peak_z))
+        self.occupancy = [o for o in self.occupancy if t_mono - o.t <= self.cfg.provenance_s]
 
         self._rearm_strengthened(t_mono)
         for tr in confirmed:
@@ -323,10 +332,17 @@ class EdgeNode:
                 continue
             del self.pending[tid]
             trend = cooling_trend(tr, self.cfg.verify_s)
-            born_in_occupied = any(_overlap(tr.peak_bbox, o[0]) > 0.3 and o[1] <= tr.first_t + 0.5 for o in self.occupancy)
-            if trend is not None and (trend < -self.cfg.cooling_frac or (born_in_occupied and trend < self.cfg.cooling_frac)):
+            if self._is_alerted_mover_standing_still(tr, trend):
+                self.suppressed_continuation += 1
+                log.info("track=%d is an already alerted mover standing still after a merge", tid)
+                continue
+            imprint_candidate = any(
+                _overlap(tr.peak_bbox, o.bbox) > 0.3 and o.t <= tr.first_t + 0.5 and tr.peak_z < self.cfg.imprint_max_contrast_ratio * o.peak_z
+                for o in self.occupancy
+            )
+            if trend is not None and (trend < -self.cfg.cooling_frac or (imprint_candidate and trend < self.cfg.cooling_frac)):
                 self.suppressed_residual += 1
-                log.info("residual heat suppressed track=%d trend=%+.2f provenance=%s", tr.track_id, trend, born_in_occupied)
+                log.info("residual heat suppressed track=%d trend=%+.2f provenance=%s", tr.track_id, trend, imprint_candidate)
                 continue
             out += self._alert(tr, gray, t_utc, t_mono, f"static-stable({trend:+.2f})" if trend is not None else "static")
         self._finish(gray, t0, keep_preview, None)
@@ -344,6 +360,7 @@ class EdgeNode:
 
     def _inherit_mover_identities(self, t_mono: float) -> None:
         self.mover_identities = {tid: n for tid, n in self.mover_identities.items() if n and (tid in self.trk.tracks or self.trk.is_revivable(tid))}
+        self.merged_movers &= self.mover_identities.keys()
         born = [tr for tr in self.trk.tracks.values() if tr.first_t == t_mono and tr.parents]
         for child in sorted(born, key=lambda tr: tr.bbox[2] * tr.bbox[3], reverse=True):
             area = child.bbox[2] * child.bbox[3]
@@ -351,9 +368,19 @@ class EdgeNode:
                 parent, available = self.trk.tracks.get(pid), self.mover_identities.get(pid, 0)
                 if parent is None or not available:
                     continue
-                taken = available if area > parent.bbox[2] * parent.bbox[3] else 1
+                merged = area > parent.bbox[2] * parent.bbox[3]
+                taken = available if merged else 1
+                if merged:
+                    self.merged_movers.add(child.track_id)
                 self.mover_identities[pid] = available - taken
                 self.mover_identities[child.track_id] = self.mover_identities.get(child.track_id, 0) + taken
+
+    def _is_alerted_mover_standing_still(self, tr: Track, trend: float | None) -> bool:
+        warming = trend is not None and trend >= self.cfg.cooling_frac
+        if tr.track_id not in self.merged_movers or warming:
+            return False
+        limit = self.cfg.standing_mover_max_contrast_ratio
+        return any(overlap_of_smaller(tr.peak_bbox, o.bbox) > 0.3 and tr.peak_z < limit * o.peak_z for o in self.occupancy)
 
     def _rearm_strengthened(self, t_mono: float) -> None:
         for tid, tr in list(self.weak_watch.items()):

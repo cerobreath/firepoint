@@ -429,3 +429,61 @@ def test_fire_next_to_a_person_is_reported_and_the_person_alerts_once(tmp_path):
     assert len(fire) == 1
     x, _y, w, _h = fire[0].attrs["bbox_xywh"]
     assert x <= fire_x and x + w >= fire_x + 36
+
+
+def _person_stands_then_leaves(rng, spot_painter):
+    frames = []
+    for i in range(30):
+        f = scene(rng)
+        _person(f, 100 + 7 * i, 200)
+        frames.append(f)
+    for _ in range(30):
+        f = scene(rng)
+        _person(f, 310, 200)
+        frames.append(f)
+    for i in range(60):
+        f = scene(rng)
+        spot_painter(f)
+        _person(f, 310 + 6 * (i + 1), 200)
+        frames.append(f)
+    return frames
+
+
+def test_saturated_fire_where_a_person_stood_is_not_an_imprint(tmp_path):
+    rng = np.random.default_rng(43)
+
+    def fire(f):
+        f[230:280, 310:340] = 255
+
+    node, alerts = _run_node(tmp_path, _person_stands_then_leaves(rng, fire))
+    fire_alerts = [a for a in alerts if a.attrs["verified"] != "moving" and a.attrs["bbox_xywh"][0] in range(300, 330)]
+    assert len(fire_alerts) == 1 and node.suppressed_residual == 0
+
+
+def test_person_standing_next_to_a_warm_patch_alerts_once(tmp_path):
+    rng = np.random.default_rng(44)
+    frames = []
+    for i in range(110):
+        f = scene(rng)
+        f[230:250, 334:366] = 110
+        _person(f, 40 + 6 * min(i, 43), 200)
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    assert len(alerts) == 1 and alerts[0].attrs["verified"] == "moving", [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
+
+
+def test_fire_left_when_the_person_exits_at_the_frame_edge_alerts(tmp_path):
+    rng = np.random.default_rng(45)
+    frames = []
+    for i in range(150):
+        f = scene(rng)
+        x = 10 - 12 * max(0, i - 90) if i >= 40 else 10 + 5 * (40 - i)
+        f[200:280, max(0, x) : max(0, x + 30)] = 210
+        if i >= 50:
+            f[220:280, 44:94] = 205
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    fire = [a for a in alerts if a.attrs["verified"] != "moving"]
+    assert len(fire) == 1, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
+    x, _y, w, _h = fire[0].attrs["bbox_xywh"]
+    assert x <= 44 and x + w >= 94
