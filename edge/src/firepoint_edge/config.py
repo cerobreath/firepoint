@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import tomllib
+import urllib.parse
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
@@ -71,7 +72,8 @@ class EdgeConfig:
     server: str | None = None
     target_fps: float = 10.0
     http_port: int = 8090
-    http_bind: str = "0.0.0.0"
+    http_bind: str = "127.0.0.1"
+    http_allowed_origin: str | None = None
     preview_url: str | None = None
     loop_file: bool = False
     alert_cooldown_s: float = 60.0
@@ -89,6 +91,8 @@ class EdgeConfig:
     camera_reset_px: float = 32.0
     min_alert_z: float = 5.0
     weak_rearm_s: float = 1.0
+    static_growth_ratio: float = 1.5
+    static_contrast_rise_ratio: float = 1.25
     ignore_zones: tuple = ()
     detector: DetectorParams = field(default_factory=DetectorParams)
     tracker: TrackerParams = field(default_factory=TrackerParams)
@@ -96,6 +100,28 @@ class EdgeConfig:
     camera: CameraConfig = field(default_factory=CameraConfig)
 
     def __post_init__(self):
+        if self.target_fps <= 0 or not self.target_fps < float("inf"):
+            raise ConfigError("target_fps must be finite and > 0")
+        if self.static_growth_ratio <= 1 or self.static_contrast_rise_ratio <= 1:
+            raise ConfigError("static growth and contrast rise ratios must be > 1")
+        if self.http_allowed_origin is not None:
+            try:
+                origin = urllib.parse.urlsplit(self.http_allowed_origin)
+                _ = origin.port
+            except ValueError as exc:
+                raise ConfigError("http_allowed_origin must be a valid HTTP(S) origin") from exc
+            if (
+                origin.scheme not in ("http", "https")
+                or not origin.hostname
+                or origin.username is not None
+                or origin.password is not None
+                or origin.path
+                or origin.query
+                or origin.fragment
+                or self.http_allowed_origin != f"{origin.scheme}://{origin.netloc}"
+                or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in self.http_allowed_origin)
+            ):
+                raise ConfigError("http_allowed_origin must be one HTTP(S) origin without credentials or a path")
         if self.platform.kind == "drone" and self.camera.hfov_deg is None:
             raise ConfigError('[camera] hfov_deg is required when [platform] kind = "drone"')
 
@@ -122,6 +148,7 @@ def load(path: Path) -> EdgeConfig:
         "target_fps",
         "http_port",
         "http_bind",
+        "http_allowed_origin",
         "preview_url",
         "loop_file",
         "alert_cooldown_s",
@@ -130,6 +157,8 @@ def load(path: Path) -> EdgeConfig:
         "static_px",
         "min_alert_z",
         "weak_rearm_s",
+        "static_growth_ratio",
+        "static_contrast_rise_ratio",
         "settle_s",
         "camera_reset_px",
         "provenance_s",
@@ -159,7 +188,8 @@ def load(path: Path) -> EdgeConfig:
         server=raw.get("server") or None,
         target_fps=float(raw.get("target_fps", 10.0)),
         http_port=int(raw.get("http_port", 8090)),
-        http_bind=str(raw.get("http_bind", "0.0.0.0")),
+        http_bind=str(raw.get("http_bind", "127.0.0.1")),
+        http_allowed_origin=raw.get("http_allowed_origin") or None,
         preview_url=raw.get("preview_url") or None,
         loop_file=bool(raw.get("loop_file", False)),
         alert_cooldown_s=float(raw.get("alert_cooldown_s", 60.0)),
@@ -168,6 +198,8 @@ def load(path: Path) -> EdgeConfig:
         static_px=float(raw.get("static_px", 15.0)),
         min_alert_z=float(raw.get("min_alert_z", 5.0)),
         weak_rearm_s=float(raw.get("weak_rearm_s", 1.0)),
+        static_growth_ratio=float(raw.get("static_growth_ratio", 1.5)),
+        static_contrast_rise_ratio=float(raw.get("static_contrast_rise_ratio", 1.25)),
         settle_s=float(raw.get("settle_s", 2.0)),
         camera_reset_px=float(raw.get("camera_reset_px", 32.0)),
         provenance_s=float(raw.get("provenance_s", 120.0)),

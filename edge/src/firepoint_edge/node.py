@@ -40,6 +40,23 @@ class AlertRegion:
     track_id: int
 
 
+@dataclass
+class GroundAlert:
+    centroid: tuple[float, float]
+    uncertainty_m: float
+    last_seen: float
+    region: AlertRegion
+
+
+@dataclass
+class StaticAlert:
+    area: int
+    peak_z: float
+    mean_z: float
+    growth_since: float | None = None
+    rearmed: bool = False
+
+
 class Occupancy(NamedTuple):
     bbox: tuple[int, int, int, int]
     t: float
@@ -154,7 +171,8 @@ def make_evidence(
             "device_id": cfg.device_id,
             "track_id": tr.track_id,
             "label": tr.label,
-            "bbox_xywh": list(tr.peak_bbox),
+            "bbox_xywh": list(tr.bbox),
+            "peak_bbox_xywh": list(tr.peak_bbox),
             "frame_wh": [frame_shape[1], frame_shape[0]],
             "hits": tr.hits,
             "duration_s": round(tr.duration_s, 2),
@@ -196,24 +214,38 @@ class Source:
         self.cap: cv2.VideoCapture | None = None
         self._backoff = 0.5
         self.reconnects = 0
+        self._file_period = 1.0 / 25.0
+        self._next_frame_t: float | None = None
 
     def _open(self) -> None:
         src = int(self.uri) if self.uri.isdigit() else self.uri
         self.cap = cv2.VideoCapture(src, cv2.CAP_FFMPEG) if self.uri.startswith("rtsp://") else cv2.VideoCapture(src)
         self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        if self.is_file:
+            fps = self.cap.get(cv2.CAP_PROP_FPS)
+            self._file_period = 1.0 / fps if 0 < fps < math.inf else 1.0 / 25.0
+            self._next_frame_t = None
 
     def read(self, stop: threading.Event) -> np.ndarray | None:
+        rewound = False
         while not stop.is_set():
             if self.cap is None or not self.cap.isOpened():
                 self._open()
             ok, frame = self.cap.read()
             if ok:
                 self._backoff = 0.5
+                if self.is_file:
+                    now = time.monotonic()
+                    deadline = self._next_frame_t if self._next_frame_t is not None else now
+                    if deadline > now and stop.wait(deadline - now):
+                        return None
+                    self._next_frame_t = max(deadline + self._file_period, time.monotonic())
                 return frame
-            if self.is_file and self.loop:
+            if self.is_file and self.loop and not rewound and self.cap.isOpened():
                 self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                rewound = True
                 continue
-            if self.is_file:
+            if self.is_file and not self.loop:
                 return None
             self.cap.release()
             self.cap = None
@@ -246,6 +278,7 @@ class EdgeNode:
         self._preview_seq = 0
         self._preview_at: datetime | None = None
         self._frame_utc: datetime | None = None
+        self._frame_shape: tuple[int, int] | None = None
         self._plock = threading.Lock()
         self.source = Source(cfg.source, cfg.loop_file)
         self.regions: list[AlertRegion] = []
@@ -261,6 +294,8 @@ class EdgeNode:
         self.dropped_transient = 0
         self.pending: dict[int, tuple[Track, float]] = {}
         self.weak_watch: dict[int, Track] = {}
+        self.static_alerts: dict[int, StaticAlert] = {}
+        self.growth_realerts: set[int] = set()
         self.settle_until = 0.0
         self.camera_moves = 0
         self.camera_travel: tuple[float, float] | None = None
@@ -269,7 +304,7 @@ class EdgeNode:
         self.locator = Locator(cfg, self.poses)
         self.pose_src: MavlinkPoseSource | None = None
         self.pose_log: PoseLog | None = None
-        self.ground_alerts: list[list] = []
+        self.ground_alerts: list[GroundAlert] = []
         self.suppressed_ground = 0
 
     def start_pose_source(self, t0_mono: float | None = None) -> None:
@@ -299,7 +334,7 @@ class EdgeNode:
         threading.Thread(target=http.serve_forever, daemon=True, name="http").start()
         log.info("edge node %s up: source=%s http=:%d server=%s", self.cfg.device_id, self.cfg.source, self.cfg.http_port, self.cfg.server)
         period = 1.0 / self.cfg.target_fps
-        next_t = 0.0
+        next_t = None
         fps_win: deque[float] = deque(maxlen=30)
         try:
             while not self.stop.is_set():
@@ -309,9 +344,11 @@ class EdgeNode:
                 self.frames += 1
                 now = time.monotonic()
                 self.last_frame_t = now
-                if now < next_t:
+                if next_t is None:
+                    next_t = now
+                if now + 1e-9 < next_t:
                     continue
-                next_t = now + period
+                next_t = max(next_t + period, now)
                 self.step(frame, datetime.now(UTC), now)
                 fps_win.append(now)
                 if len(fps_win) > 1:
@@ -325,6 +362,9 @@ class EdgeNode:
             if self.pose_log is not None:
                 self.pose_log.close()
             http.shutdown()
+            http.server_close()
+            if self.source.cap is not None:
+                self.source.cap.release()
             self.outbox.close()
             log.info("edge node stopped: frames=%d processed=%d confirmed=%d", self.frames, self.processed, self.confirmed)
 
@@ -332,6 +372,12 @@ class EdgeNode:
         t0 = time.perf_counter()
         self._frame_utc = t_utc
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        if self._frame_shape is not None and self._frame_shape != gray.shape:
+            self.det.reset()
+            self._reset_view()
+            self.camera_travel = None
+            self.settle_until = 0.0
+        self._frame_shape = gray.shape
         res = self.det.process(gray)
         if res.camera_shift > self.cfg.detector.cam_shift_px:
             if t_mono >= self.settle_until:
@@ -340,38 +386,42 @@ class EdgeNode:
             self.settle_until = t_mono + self.cfg.settle_s
             tx, ty = self.camera_travel or (0.0, 0.0)
             self.camera_travel = (tx + res.camera_dxdy[0], ty + res.camera_dxdy[1])
-        if t_mono < self.settle_until:
-            self.det.reset_background()
-            self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
-            return []
-        if self.camera_travel is not None:
+            self._shift_view(round(res.camera_dxdy[0]), round(res.camera_dxdy[1]))
+        paused = t_mono < self.settle_until
+        if self.camera_travel is not None and not paused:
             self._settle_camera_move()
         blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
         confirmed, _ended = self.trk.update(blobs, t_mono)
         self._inherit_mover_identities(t_mono)
         self._record_merges(t_mono)
+        for tr in confirmed:
+            self.pending[tr.track_id] = (tr, t_mono)
         for tr in self.trk.tracks.values():
-            if tr.confirmed:
+            if tr.confirmed and tr.last_t == t_mono:
                 for r in self.regions:
-                    if _near(tr.bbox, r.bbox):
+                    if tr.track_id == r.track_id and _near(tr.bbox, r.bbox):
                         r.last_seen = t_mono
-                        if not r.moving and tr.displacement() <= self.cfg.static_px:
-                            r.peak_z = tr.hist[-1].peak_z
         self.regions = [r for r in self.regions if t_mono - r.last_seen <= self.cfg.alert_cooldown_s]
         out = []
         for tr in self.trk.tracks.values():
-            if tr.confirmed and tr.displacement() > self.cfg.static_px:
+            if tr.confirmed and tr.last_t == t_mono and tr.displacement() > self.cfg.static_px:
                 self.occupancy.append(Occupancy(tr.bbox, t_mono, tr.hist[-1].peak_z))
         self.occupancy = [o for o in self.occupancy if t_mono - o.t <= self.cfg.provenance_s]
-
+        if paused:
+            self.det.reset_background()
+            for state in self.static_alerts.values():
+                state.growth_since = None
+            self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
+            return []
         self._rearm_strengthened(t_mono)
-        for tr in confirmed:
-            self.pending[tr.track_id] = (tr, t_mono)
+        self._rearm_growing_static(t_mono)
         for tid, (tr, since) in list(self.pending.items()):
             if tid not in self.trk.tracks:
                 if not self.trk.is_revivable(tid):
                     del self.pending[tid]
                     self.dropped_transient += 1
+                continue
+            if tr.last_t != t_mono:
                 continue
             if tr.displacement() > self.cfg.static_px:
                 if self.mover_identities.get(tid):
@@ -434,21 +484,27 @@ class EdgeNode:
         travel = math.hypot(dx, dy)
         if travel > self.cfg.camera_reset_px:
             log.info("camera settled %.0f px away: new view, tracks and alert regions reset", travel)
-            self.trk = Tracker(self.cfg.tracker)
-            self.pending.clear()
-            self.weak_watch.clear()
-            self.mover_identities.clear()
-            self.merged_movers.clear()
-            self.grown_from.clear()
-            self.regions.clear()
-            self.occupancy.clear()
+            self._reset_view()
             return
-        sx, sy = round(dx), round(dy)
-        log.info("camera settled %.0f px away: tracks and alert regions shifted by (%d, %d) and kept", travel, sx, sy)
-        self.trk.shift(sx, sy)
+        log.info("camera settled %.0f px away: tracked identities and alert regions kept", travel)
+
+    def _reset_view(self) -> None:
+        self.trk.reset()
+        self.pending.clear()
+        self.weak_watch.clear()
+        self.static_alerts.clear()
+        self.growth_realerts.clear()
+        self.mover_identities.clear()
+        self.merged_movers.clear()
+        self.grown_from.clear()
+        self.regions.clear()
+        self.occupancy.clear()
+
+    def _shift_view(self, dx: int, dy: int) -> None:
+        self.trk.shift(dx, dy)
         for region in self.regions:
-            region.bbox = shift_box(region.bbox, sx, sy)
-        self.occupancy = [o._replace(bbox=shift_box(o.bbox, sx, sy)) for o in self.occupancy]
+            region.bbox = shift_box(region.bbox, dx, dy)
+        self.occupancy = [o._replace(bbox=shift_box(o.bbox, dx, dy)) for o in self.occupancy]
 
     def _record_merges(self, t_mono: float) -> None:
         known = self.trk.tracks.keys()
@@ -501,6 +557,29 @@ class EdgeNode:
                 self.pending[tid] = (tr, t_mono)
                 log.info("weak track=%d strengthened to z=%.1f: verifying again", tid, recent)
 
+    def _rearm_growing_static(self, t_mono: float) -> None:
+        for tid, state in list(self.static_alerts.items()):
+            tr = self.trk.tracks.get(tid)
+            if tr is None:
+                if not self.trk.is_revivable(tid):
+                    del self.static_alerts[tid]
+                state.growth_since = None
+                continue
+            if state.rearmed:
+                continue
+            area_grew = tr.bbox[2] * tr.bbox[3] >= state.area * self.cfg.static_growth_ratio
+            contrast_rose = tr.hist[-1].peak_z >= state.peak_z * self.cfg.static_contrast_rise_ratio
+            sustained_hot_object = tr.hist[-1].mean_z >= 0.6 * state.mean_z
+            if tr.last_t != t_mono or tr.displacement() > self.cfg.static_px or not sustained_hot_object or not (area_grew or contrast_rose):
+                state.growth_since = None
+                continue
+            if state.growth_since is None:
+                state.growth_since = t_mono
+            if t_mono - state.growth_since >= self.cfg.verify_s:
+                state.rearmed = True
+                self.growth_realerts.add(tid)
+                self.pending[tid] = (tr, state.growth_since)
+
     def _reflection_verdict(self, tr: Track, t_mono: float, since: float) -> str:
         waiting = False
         for other in self.trk.tracks.values():
@@ -528,41 +607,48 @@ class EdgeNode:
         if verified == "moving":
             self.mover_identities[tr.track_id] = max(self.mover_identities.get(tr.track_id, 0), 1)
         moving = verified == "moving"
-        hit = next((r for r in self.regions if _near(tr.bbox, r.bbox) and self._same_alerted_object(r, tr, moving)), None)
+        growth = tr.track_id in self.growth_realerts
+        self.growth_realerts.discard(tr.track_id)
+        hit = next((r for r in self.regions if _near(tr.bbox, r.bbox) and self._same_alerted_object(r, tr, moving, growth)), None)
         if hit is not None:
             hit.last_seen = t_mono
             self.suppressed += 1
             return []
-        self.regions.append(AlertRegion(tr.bbox, t_mono, moving, tr.peak_z, tr.track_id))
-        placement = self.locator.place(tr.peak_bbox, (gray.shape[1], gray.shape[0]), tr.peak_t)
-        if placement.precise and self._ground_repeat(placement, t_mono):
+        region = AlertRegion(tr.bbox, t_mono, moving, tr.peak_z, tr.track_id)
+        self.regions.append(region)
+        placement = self.locator.place(tr.bbox, (gray.shape[1], gray.shape[0]), tr.last_t)
+        if placement.precise and self._ground_repeat(placement, t_mono, region, tr, growth):
             self.suppressed_ground += 1
             return []
         crop_path = self._save_crop(gray, tr)
         ev = make_evidence(tr, self.cfg, gray.shape, t_utc, crop_path, verified, placement)
         if not self.outbox.put(ev.to_dict(), crop_path):
             return []
+        if not moving:
+            self.static_alerts.setdefault(tr.track_id, StaticAlert(tr.bbox[2] * tr.bbox[3], tr.peak_z, tr.hist[-1].mean_z if tr.hist else tr.peak_z))
         self.confirmed += 1
         log.info("ALERT track=%d label=%s %s z=%.1f conf=%.2f id=%s", tr.track_id, tr.label, verified, tr.peak_z, ev.confidence, ev.evidence_id)
         return [ev]
 
-    def _ground_repeat(self, p: Placement, t_mono: float) -> bool:
+    def _ground_repeat(self, p: Placement, t_mono: float, region: AlertRegion, tr: Track, growth: bool = False) -> bool:
         cool = self.cfg.alert_cooldown_s
-        self.ground_alerts = [g for g in self.ground_alerts if t_mono - g[2] <= cool]
+        self.ground_alerts = [g for g in self.ground_alerts if t_mono - g.last_seen <= cool]
         for g in self.ground_alerts:
-            if _ground_distance_m(g[0], p.centroid) <= max(self.cfg.platform.ground_dedup_m, g[1], p.uncertainty_m):
-                g[2] = t_mono
+            near = _ground_distance_m(g.centroid, p.centroid) <= max(self.cfg.platform.ground_dedup_m, g.uncertainty_m, p.uncertainty_m)
+            if near and self._same_alerted_object(g.region, tr, region.moving, growth):
+                g.last_seen = t_mono
                 return True
-        self.ground_alerts.append([p.centroid, p.uncertainty_m, t_mono])
+        self.ground_alerts.append(GroundAlert(p.centroid, p.uncertainty_m, t_mono, region))
         return False
 
-    def _same_alerted_object(self, region: AlertRegion, tr: Track, moving: bool) -> bool:
-        if region.moving and moving:
-            return True
-        if not region.moving and not moving:
-            return region.track_id not in self.grown_from.get(tr.track_id, ())
+    def _same_alerted_object(self, region: AlertRegion, tr: Track, moving: bool, growth: bool = False) -> bool:
         limit = self.cfg.standing_mover_max_contrast_ratio
-        return tr.peak_z <= limit * region.peak_z and region.peak_z <= limit * tr.peak_z
+        similar_contrast = tr.peak_z <= limit * region.peak_z and region.peak_z <= limit * tr.peak_z
+        if region.moving and moving:
+            return region.track_id == tr.track_id and similar_contrast
+        if not region.moving and not moving:
+            return not growth and region.track_id not in self.grown_from.get(tr.track_id, ())
+        return similar_contrast
 
     def _save_crop(self, gray: np.ndarray, tr: Track) -> str | None:
         jpg = evidence_frame_jpeg(gray, tr.bbox, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}")
@@ -621,12 +707,19 @@ class EdgeNode:
             def log_message(self, *a):
                 pass
 
+            def end_headers(self):
+                origin = node.cfg.http_allowed_origin
+                if origin:
+                    self.send_header("Vary", "Origin")
+                    if self.headers.get("Origin") == origin:
+                        self.send_header("Access-Control-Allow-Origin", origin)
+                super().end_headers()
+
             def _send(self, code: int, body: bytes, ctype: str) -> None:
                 self.send_response(code)
                 self.send_header("Content-Type", ctype)
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
-                self.send_header("Access-Control-Allow-Origin", "*")
                 self.end_headers()
                 self.wfile.write(body)
 
@@ -673,6 +766,7 @@ class EdgeNode:
             f"firepoint_edge_frames_total {s['frames']}",
             f"firepoint_edge_alerts_total {s['alerts']}",
             f"firepoint_edge_queue_pending {q['pending']}",
+            f"firepoint_edge_queue_dead_letter {q['dead_letter']}",
             f"firepoint_edge_queue_total {q['total']}",
             f"firepoint_edge_link_up {1 if s['link'] == 'up' else 0}",
             f"firepoint_edge_source_reconnects_total {s['source_reconnects']}",

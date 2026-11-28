@@ -1,5 +1,5 @@
 [Unit]
-Description=Fire Point edge node: onboard thermal anomaly detection + offline outbox
+Description=Fire Point edge node (RTSP camera and network telemetry only; no device access)
 After=network-online.target mediamtx.service
 Wants=network-online.target mediamtx.service
 
@@ -10,6 +10,7 @@ Group=firepoint
 Environment=PYTHONPATH=/opt/firepoint/src:/opt/firepoint/edge
 Environment=PYTHONUNBUFFERED=1
 EnvironmentFile=-/etc/firepoint-edge/secrets.env
+ExecStartPre=/usr/bin/python3 -m firepoint_edge.cli check-service-source /etc/firepoint-edge/edge.toml
 ExecStart=/usr/bin/python3 -m firepoint_edge.cli run /etc/firepoint-edge/edge.toml
 Restart=always
 RestartSec=2
