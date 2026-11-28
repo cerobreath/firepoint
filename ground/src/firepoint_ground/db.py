@@ -34,6 +34,10 @@ def _migration_files(directory: Path) -> list[Path]:
     return files
 
 
+def applied_after(version: str, applied: set[str]) -> list[str]:
+    return sorted(v for v in applied if v > version)
+
+
 async def migrate(dsn: str, directory: Path | None = None) -> list[str]:
     directory = directory or MIGRATIONS_DIR
     conn = await asyncpg.connect(dsn)
@@ -45,6 +49,8 @@ async def migrate(dsn: str, directory: Path | None = None) -> list[str]:
         for f in _migration_files(directory):
             if f.name in done:
                 continue
+            if newer := applied_after(f.name, done):
+                log.warning("applying a migration that sorts before already applied ones", extra={"version": f.name, "applied_after": newer})
             async with conn.transaction():
                 await conn.execute(f.read_text())
                 if step := PYTHON_STEPS.get(f.name):

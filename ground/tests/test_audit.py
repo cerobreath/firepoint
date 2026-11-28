@@ -6,6 +6,7 @@ import pytest
 
 from firepoint_ground.audit import (
     GENESIS_HASH,
+    Anchor,
     ChainEntry,
     ReviewFilter,
     ReviewRecord,
@@ -17,6 +18,7 @@ from firepoint_ground.audit import (
     review_page_query,
     verify_chain,
 )
+from firepoint_ground.db import applied_after
 
 T0 = datetime(2026, 11, 28, 9, 30, 15, 123456, tzinfo=UTC)
 
@@ -155,3 +157,37 @@ def test_first_page_query_has_no_where_clause():
     sql, args = review_page_query(ReviewFilter(), 1)
     assert "WHERE" not in sql
     assert args == [2]
+
+
+def test_anchor_matching_the_chain_verifies():
+    entries = chain(5)
+    verdict = verify_chain(entries, Anchor(3, entries[2].hash))
+    assert (verdict.ok, verdict.checked, verdict.first_bad_seq) == (True, 5, None)
+
+
+def test_truncated_tail_is_detected_against_an_external_anchor():
+    entries = chain(5)
+    anchor = Anchor(5, entries[4].hash)
+    verdict = verify_chain(entries[:3], anchor)
+    assert (verdict.ok, verdict.checked, verdict.first_bad_seq) == (False, 3, 4)
+
+
+def test_rewritten_history_is_detected_against_an_external_anchor():
+    entries = chain(5)
+    anchor = Anchor(4, entries[3].hash)
+    rewritten, prev = [], GENESIS_HASH
+    for entry in entries:
+        forged = link(prev, replace(entry.record, actor="intruder") if entry.record.seq == 2 else entry.record)
+        rewritten.append(forged)
+        prev = forged.hash
+    assert verify_chain(rewritten).ok
+    verdict = verify_chain(rewritten, anchor)
+    assert (verdict.ok, verdict.first_bad_seq) == (False, 4)
+
+
+def test_out_of_order_migrations_are_reported():
+    assert applied_after("004_entra.sql", {"001_init.sql", "005_audit_chain.sql", "006_device_heartbeat.sql"}) == [
+        "005_audit_chain.sql",
+        "006_device_heartbeat.sql",
+    ]
+    assert applied_after("007_audit_no_truncate.sql", {"001_init.sql", "006_device_heartbeat.sql"}) == []
