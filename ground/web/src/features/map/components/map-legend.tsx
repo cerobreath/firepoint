@@ -38,7 +38,7 @@ const SWATCH_HEX = "M0.8 8 4.4 1.76H11.6L15.2 8 11.6 14.23H4.4Z"
 
 function KeyRow({ glyph, label }: { glyph: ReactNode; label: string }) {
   return (
-    <li className="flex h-[17px] items-center gap-1.5 text-[13px] leading-[17px] text-text-2">
+    <li className="flex h-4 items-center gap-1.5 text-[13px] leading-4 whitespace-nowrap text-text-2">
       {glyph}
       {label}
     </li>
@@ -91,13 +91,20 @@ export function MapLegend({ resolution, showHeat }: MapLegendProps) {
         </>
       )}
       <div className="flex gap-3">
-        <ul aria-label="Status" className="flex flex-1 flex-col gap-1.5">
+        <ul
+          aria-label="Status"
+          className="flex min-w-0 flex-1 flex-col gap-1.5"
+        >
           {STATUSES.map((status) => (
             <KeyRow
               key={status}
               label={STATUS_NAME[status]}
               glyph={
-                <svg aria-hidden viewBox="0 0 24 24" className="size-3">
+                <svg
+                  aria-hidden
+                  viewBox="0 0 24 24"
+                  className="size-3 shrink-0"
+                >
                   <path
                     d={STATUS_SYMBOL_PATH[status]}
                     className={STATUS_KEY[status]}
@@ -109,13 +116,20 @@ export function MapLegend({ resolution, showHeat }: MapLegendProps) {
             />
           ))}
         </ul>
-        <ul aria-label="Sensors" className="flex w-[107px] flex-col gap-1.5">
+        <ul
+          aria-label="Sensors"
+          className="flex min-w-[107px] shrink-0 flex-col gap-1.5"
+        >
           {SENSOR_KIND_ORDER.map((kind) => (
             <KeyRow
               key={kind}
               label={SENSOR_KIND_NAME[kind]}
               glyph={
-                <svg aria-hidden viewBox="0 0 12 12" className="size-3">
+                <svg
+                  aria-hidden
+                  viewBox="0 0 12 12"
+                  className="size-3 shrink-0"
+                >
                   <path
                     d={SENSOR_GLYPH_PATH[kind]}
                     fill="none"

@@ -282,11 +282,7 @@ export function SituationMap({
 
   return (
     <div className="relative size-full overflow-hidden bg-surface-0">
-      <div
-        ref={container}
-        className="size-full"
-        aria-label="Situation map"
-      />
+      <div ref={container} className="size-full" aria-label="Situation map" />
       <div
         aria-label="Detections on the map"
         className="pointer-events-none absolute inset-x-0 top-0 bottom-7 overflow-hidden"
@@ -327,14 +323,19 @@ export function SituationMap({
           onLegendVisibleChange={setLegendVisible}
         />
       </div>
-      <div className="absolute right-4 bottom-[43px]">
+      <div
+        data-testid="map-bottom-right"
+        className="pointer-events-none absolute right-4 bottom-7 left-4 flex flex-col items-end gap-2"
+      >
         {legendVisible && (
-          <MapLegend resolution={heatResolution} showHeat={showHeat} />
+          <div className="pointer-events-auto">
+            <MapLegend resolution={heatResolution} showHeat={showHeat} />
+          </div>
         )}
+        <p className="h-[18px] max-w-full truncate bg-surface-0 px-1.5 py-0.5 text-[13px] leading-[14px] text-text-2">
+          {BASEMAP_ATTRIBUTION[basemap]}
+        </p>
       </div>
-      <p className="absolute right-4 bottom-[27px] max-w-[calc(100%-2rem)] truncate bg-surface-0 px-1.5 py-0.5 text-[13px] leading-[15px] text-text-2">
-        {BASEMAP_ATTRIBUTION[basemap]}
-      </p>
       <div className="absolute inset-x-0 bottom-0">
         <MapStatusBar
           position={position}
