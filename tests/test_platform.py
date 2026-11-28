@@ -85,22 +85,23 @@ def test_single_sharp_member_keeps_its_own_uncertainty():
     assert c[0].position_uncertainty_m == 15.0
 
 
-def test_uncertainty_covers_a_ground_camera_clustered_with_a_sharp_s1_zone():
+def test_uncertainty_is_the_worst_locating_member_when_a_camera_joins_an_s1_zone():
     s1 = ev(30.0, 50.0, Sensor.S1, EvidenceKind.BACKSCATTER_CHANGE, 15, 0.6)
     camera = ev(east_of(30.0, 80), 50.0, Sensor.THERMAL_GROUND, EvidenceKind.THERMAL_ANOMALY, 150, 0.8)
     c = fuse([s1, camera])
     assert len(c) == 1 and c[0].centroid == (30.0, 50.0)
-    assert 225.0 <= c[0].position_uncertainty_m <= 235.0
+    assert c[0].position_uncertainty_m == 150.0
     assert [x.position_uncertainty_m for x in fuse([camera, s1])] == [c[0].position_uncertainty_m]
 
 
-def test_uncertainty_spans_sharp_members_around_their_centroid():
-    c = fuse([ev(30.0, 50.0), ev(east_of(30.0, 40), 50.0)])
+def test_uncertainty_does_not_grow_with_the_spread_of_an_extended_event():
+    chain = [ev(east_of(30.0, 20 * k), 50.0) for k in range(100)]
+    c = fuse(chain)
     assert len(c) == 1
-    assert 48.0 <= c[0].position_uncertainty_m <= 52.0
+    assert c[0].position_uncertainty_m == max(e.position_uncertainty_m for e in chain)
 
 
-def test_uncertainty_covers_the_whole_footprint_of_a_polygon_member():
+def test_polygon_member_reports_its_own_uncertainty_not_its_extent():
     west, east = east_of(30.0, -50), east_of(30.0, 50)
     ring = [[west, 50.0], [east, 50.0], [east, 50.0001], [west, 50.0001], [west, 50.0]]
     zone = Evidence(
@@ -114,7 +115,7 @@ def test_uncertainty_covers_the_whole_footprint_of_a_polygon_member():
         magnitude=4.0,
         magnitude_unit="z",
     )
-    assert 63.0 <= fuse([zone])[0].position_uncertainty_m <= 68.0
+    assert fuse([zone])[0].position_uncertainty_m == 15.0
 
 
 def test_coarse_s3_support_neither_shrinks_nor_inflates_the_radius():

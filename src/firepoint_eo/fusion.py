@@ -43,10 +43,6 @@ def _utm_epsg(lon: float, lat: float) -> int:
     return (32600 if lat >= 0 else 32700) + int((lon + 180) // 6) + 1
 
 
-def _covering_radius_m(center: Point, geoms: list, uncertainties: list[float]) -> float:
-    return max(center.hausdorff_distance(g) + u for g, u in zip(geoms, uncertainties, strict=True))
-
-
 def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: FusionParams = FusionParams()) -> list[InspectionCandidate]:
     if not evidence:
         return []
@@ -101,7 +97,7 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
         loc = unary_union(anchors)
         c = loc.centroid
         locating = [i for i in members if evidence[i].position_uncertainty_m <= max(params.locate_max_m, best_m)]
-        radius_m = max(best_m, _covering_radius_m(c, [geoms[i] for i in locating], [evidence[i].position_uncertainty_m for i in locating]))
+        radius_m = max(evidence[i].position_uncertainty_m for i in locating)
         rationale = [f"{s}: max confidence {v:.2f}" for s, v in sorted(per_sensor.items())]
 
         site_info, boost = None, 0.0
