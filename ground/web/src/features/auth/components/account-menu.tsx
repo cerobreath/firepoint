@@ -13,6 +13,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { type AppTheme, useAppTheme } from "@/hooks/use-app-theme"
 import { useWhoami } from "@/lib/api/auth/get-whoami"
+import { cn } from "@/lib/utils"
 
 import { useLeaveSession } from "../hooks/use-leave-session"
 import { monogramOf, roleLabelOf } from "../utils/monogram"
@@ -30,12 +31,12 @@ const MENU_ITEM =
 
 type AccountMenuProps = {
   organization?: string | null
-  compact?: boolean
+  nameClassName?: string
 }
 
 export function AccountMenu({
   organization = null,
-  compact = false,
+  nameClassName,
 }: AccountMenuProps) {
   const whoami = useWhoami()
   const { theme, setTheme } = useAppTheme()
@@ -56,18 +57,16 @@ export function AccountMenu({
           <span className="flex size-7 items-center justify-center rounded-xs bg-surface-3 text-xs text-text-1">
             {monogramOf(name)}
           </span>
-          {!compact && (
-            <span className="flex flex-col items-start">
-              <span className="max-w-40 truncate text-sm leading-[17px] text-text-1">
-                {name}
-              </span>
-              {organization && (
-                <span className="text-[13px] leading-4 text-text-2">
-                  {organization}
-                </span>
-              )}
+          <span className={cn("flex flex-col items-start", nameClassName)}>
+            <span className="max-w-40 truncate text-sm leading-[17px] text-text-1">
+              {name}
             </span>
-          )}
+            {organization && (
+              <span className="text-[13px] leading-4 text-text-2">
+                {organization}
+              </span>
+            )}
+          </span>
           <ChevronDown aria-hidden className="size-3 text-text-2" />
         </Button>
       </DropdownMenuTrigger>

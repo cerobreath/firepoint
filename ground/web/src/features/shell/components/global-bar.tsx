@@ -2,9 +2,8 @@ import { type ReactNode, useRef } from "react"
 import { Link } from "react-router"
 
 import { paths } from "@/config/paths"
-import { cn } from "@/lib/utils"
 
-import { useFitLevel } from "../hooks/use-fit-level"
+import { useFitToWidth } from "../hooks/use-fit-to-width"
 
 import { DataAge } from "./data-age"
 import { GlobalSearch } from "./global-search"
@@ -32,46 +31,43 @@ function BrandMark() {
   )
 }
 
-export const BAR_FIT = { full: 0, compactAccount: 1, markOnly: 2 } as const
+const MARK_ONLY_LEVEL = 2
+
+export const ACCOUNT_NAME_FIT_CLASS =
+  "group-data-[fit=1]/bar:hidden group-data-[fit=2]/bar:hidden"
 
 type GlobalBarProps = {
-  account: (compact: boolean) => ReactNode
+  account: (nameClassName: string) => ReactNode
 }
 
 export function GlobalBar({ account }: GlobalBarProps) {
   const bar = useRef<HTMLElement>(null)
-  const monitoring = useRef<HTMLDivElement>(null)
-  const fit = useFitLevel(bar, monitoring, BAR_FIT.markOnly)
-  const markOnly = fit >= BAR_FIT.markOnly
+  const status = useRef<HTMLDivElement>(null)
+  useFitToWidth(bar, status, MARK_ONLY_LEVEL)
   return (
     <header
       ref={bar}
-      data-fit={fit}
-      className="flex h-12 shrink-0 items-center border-b border-hairline bg-surface-1 px-4 text-text-1"
+      className="group/bar flex h-12 shrink-0 items-center border-b border-hairline bg-surface-1 px-4 text-text-1"
     >
       <Link
         to={paths.dashboard.getHref()}
-        aria-label={markOnly ? "EmergencySky" : undefined}
+        aria-label="EmergencySky"
         className="flex shrink-0 items-center gap-2 outline-none focus-visible:underline"
       >
         <BrandMark />
-        {!markOnly && (
-          <span className="text-base leading-5 font-bold whitespace-nowrap">
-            EmergencySky
-          </span>
-        )}
+        <span className="text-base leading-5 font-bold whitespace-nowrap group-data-[fit=2]/bar:hidden">
+          EmergencySky
+        </span>
       </Link>
-      <div className={cn("shrink-0", markOnly ? "w-4" : "w-10")} />
+      <div className="w-10 shrink-0 group-data-[fit=2]/bar:w-4" />
       <PrimaryNav />
       <div className="min-w-4 flex-1" />
       <GlobalSearch />
       <div className="min-w-4 flex-1" />
-      <div className="flex shrink-0 items-center gap-5">
-        <div ref={monitoring}>
-          <DataAge />
-        </div>
+      <div ref={status} className="flex shrink-0 items-center gap-5">
+        <DataAge />
         <UtcClock />
-        {account(fit >= BAR_FIT.compactAccount)}
+        {account(ACCOUNT_NAME_FIT_CLASS)}
       </div>
     </header>
   )

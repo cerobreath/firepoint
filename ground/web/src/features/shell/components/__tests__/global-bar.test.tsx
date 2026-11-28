@@ -244,9 +244,10 @@ const measuredBarWidth = (bar: HTMLElement) => {
         0),
     12 * Math.max(0, items.length - 1)
   )
-  const wordmark = within(bar).queryByText("EmergencySky") ? 118 : 0
-  const brandGap = wordmark ? 40 : 16
-  const accountName = within(bar).queryByText("Olena Kovalenko") ? 121 : 0
+  const fit = Number(bar.getAttribute("data-fit") ?? 0)
+  const wordmark = fit >= 2 ? 0 : 118
+  const brandGap = fit >= 2 ? 16 : 40
+  const accountName = fit >= 1 ? 0 : 121
   return (
     32 +
     20 +
@@ -320,10 +321,20 @@ describe("global-bar fit", () => {
     const bar = screen.getByRole("banner")
     await waitFor(() => expect(measuredBarWidth(bar)).toBeLessThanOrEqual(1280))
     expect(bar).toHaveAttribute("data-fit", "2")
-    expect(screen.getByRole("link", { name: "EmergencySky" })).toBeVisible()
+    expect(bar).toHaveClass("group/bar")
+    const brand = screen.getByRole("link", { name: "EmergencySky" })
+    expect(within(brand).getByText("EmergencySky")).toHaveClass(
+      "group-data-[fit=2]/bar:hidden"
+    )
+    const account = screen.getByRole("button", {
+      name: "Account: Olena Kovalenko",
+    })
     expect(
-      screen.getByRole("button", { name: "Account: Olena Kovalenko" })
-    ).not.toHaveTextContent("Olena Kovalenko")
+      within(account).getByText("Olena Kovalenko").parentElement
+    ).toHaveClass(
+      "group-data-[fit=1]/bar:hidden",
+      "group-data-[fit=2]/bar:hidden"
+    )
     expect(document.documentElement).not.toHaveClass("overflow-x-hidden")
     expect(document.body).not.toHaveClass("overflow-x-hidden")
   })
@@ -345,7 +356,6 @@ describe("global-bar fit", () => {
     ).toHaveTextContent("Olena Kovalenko")
     reportResize()
     expect(screen.getByRole("banner")).toHaveAttribute("data-fit", "0")
-    expect(screen.getByText("EmergencySky")).toBeInTheDocument()
   })
 
   it("lets the search shrink to 200 px and shortens its placeholder when narrow", async () => {

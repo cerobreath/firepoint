@@ -10,7 +10,11 @@ export function AppLayout() {
   return (
     <RequireAuth>
       <div className="flex h-svh flex-col bg-surface-0 text-text-1">
-        <GlobalBar account={(compact) => <AccountMenu compact={compact} />} />
+        <GlobalBar
+          account={(nameClassName) => (
+            <AccountMenu nameClassName={nameClassName} />
+          )}
+        />
         <NotificationBanners />
         <main className="min-h-0 flex-1">
           <Outlet />
