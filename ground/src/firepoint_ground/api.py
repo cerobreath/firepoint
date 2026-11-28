@@ -15,7 +15,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
-from . import __version__, bus, service
+from . import __version__, audit, bus, service
 from .auth import DeviceAuth, OperatorAuth, Principal, bearer
 from .db import create_pool
 from .schemas import BatchReply, EvidenceBatch, ImportReply, ReviewIn, ReviewOut, ScreenImport
@@ -66,6 +66,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.nc, app.state.js = await bus.connect(s.nats_url, "firepoint-api")
     await bus.ensure_stream(app.state.js, s.nats_stream, s.nats_max_age_s)
     app.state.broadcaster = Broadcaster()
+    async with app.state.pool.acquire() as conn:
+        await audit.head(conn)
 
     async def on_msg(msg) -> None:
         app.state.broadcaster.publish(msg.subject.removeprefix("firepoint."), msg.data.decode())
@@ -218,6 +220,29 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/stats")
     async def stats(request: Request, _: Principal = Depends(reader)):
         return await service.stats(request.app.state.pool)
+
+    @app.get("/api/v1/reviews")
+    async def reviews(
+        request: Request,
+        before: int | None = Query(None, ge=1),
+        limit: int = Query(100, ge=1, le=500),
+        actor: str | None = Query(None, max_length=200),
+        candidate: uuid.UUID | None = Query(None),
+        to_status: str | None = Query(None, pattern="^(pending_review|confirmed|rejected)$"),
+        _: Principal = Depends(reader),
+    ):
+        filters = audit.ReviewFilter(before=before, actor=actor, candidate=str(candidate) if candidate else None, to_status=to_status)
+        return await audit.list_reviews(request.app.state.pool, filters, limit)
+
+    @app.get("/api/v1/reviews/head")
+    async def reviews_head(request: Request, _: Principal = Depends(reader)):
+        async with request.app.state.pool.acquire() as conn:
+            return await audit.head(conn)
+
+    @app.get("/api/v1/reviews/verify")
+    async def reviews_verify(request: Request, _: Principal = Depends(reader)):
+        verdict = await audit.verify(request.app.state.pool)
+        return {"ok": verdict.ok, "checked": verdict.checked, "first_bad_seq": verdict.first_bad_seq}
 
     @app.get("/api/v1/whoami")
     async def whoami(who: Principal = Depends(reader)):
