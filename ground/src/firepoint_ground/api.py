@@ -11,14 +11,16 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from pydantic import ValidationError
 
-from . import __version__, audit, bus, feeds, service
+from . import __version__, audit, bus, feeds, heartbeat, service
 from .auth import DeviceAuth, OperatorAuth, Principal, bearer
 from .db import create_pool
-from .schemas import BatchReply, EvidenceBatch, ImportReply, ReviewIn, ReviewOut, ScreenImport
+from .schemas import BatchReply, EvidenceBatch, Heartbeat, HeartbeatReply, ImportReply, ReviewIn, ReviewOut, ScreenImport
 from .settings import Settings, get_settings
 from .storage import ObjectStore
 
@@ -98,6 +100,22 @@ def _parse_bbox(bbox: str | None) -> tuple[float, float, float, float] | None:
     return parts  # type: ignore[return-value]
 
 
+async def _read_heartbeat(request: Request) -> Heartbeat:
+    too_large = HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"heartbeat body is limited to {heartbeat.MAX_HEARTBEAT_BYTES} bytes")
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > heartbeat.MAX_HEARTBEAT_BYTES:
+        raise too_large
+    body = bytearray()
+    async for chunk in request.stream():
+        body.extend(chunk)
+        if len(body) > heartbeat.MAX_HEARTBEAT_BYTES:
+            raise too_large
+    try:
+        return Heartbeat.model_validate_json(bytes(body))
+    except ValidationError as e:
+        raise RequestValidationError(e.errors(include_url=False)) from e
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     s = settings or get_settings()
     app = FastAPI(title="Fire Point ground station", version=__version__, lifespan=lifespan)
@@ -167,6 +185,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await st.device_auth.verify(conn, body.device_id, bearer(request))
         ip = request.client.host if request.client else None
         return await service.ingest_batch(st.pool, st.store, body.items, device_id=body.device_id, client_ip=ip, max_crop_bytes=s.max_crop_bytes)
+
+    @app.post("/api/v1/devices/heartbeat", response_model=HeartbeatReply)
+    async def device_heartbeat(request: Request):
+        beat = await _read_heartbeat(request)
+        header_id = request.headers.get("x-device-id")
+        if header_id and header_id != beat.device_id:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "X-Device-Id does not match body.device_id")
+        ip = request.client.host if request.client else None
+        async with request.app.state.pool.acquire() as conn:
+            await request.app.state.device_auth.verify(conn, beat.device_id, bearer(request))
+            return await heartbeat.record_heartbeat(conn, beat, ip)
 
     @app.post("/api/v1/screens:import", response_model=ImportReply)
     async def screens_import(body: ScreenImport, request: Request, who: Principal = Depends(writer)):

@@ -14,6 +14,7 @@ from shapely.geometry import shape
 from firepoint_eo.contract import SCHEMA_VERSION, Evidence, Sensor, stable_id
 
 from . import audit, bus
+from .heartbeat import liveness
 from .schemas import BatchReply, ImportReply, ReviewOut
 from .storage import ObjectStore
 
@@ -334,11 +335,12 @@ async def review(pool: asyncpg.Pool, key: str, new_status: str, note: str | None
 async def list_devices(pool: asyncpg.Pool) -> list[dict]:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
-            """SELECT d.device_id, d.label, d.created_at, d.revoked_at, d.last_seen_at,
+            """SELECT d.device_id, d.label, d.created_at, d.revoked_at, d.last_seen_at, d.last_heartbeat_at,
+                      extract(epoch FROM now() - d.last_heartbeat_at)::float8 AS heartbeat_age_s, d.status,
                       (SELECT count(*) FROM evidence e WHERE e.device_id = d.device_id AND e.ingested_at > now() - interval '24 hours') AS evidence_24h
                FROM devices d ORDER BY d.device_id"""
         )
-    return [dict(r) for r in rows]
+    return [{**dict(r), "state": liveness(r["heartbeat_age_s"], r["revoked_at"] is not None)} for r in rows]
 
 
 async def stats(pool: asyncpg.Pool) -> dict:

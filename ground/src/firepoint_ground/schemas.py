@@ -59,3 +59,43 @@ class DeviceOut(BaseModel):
     revoked_at: datetime | None
     last_seen_at: datetime | None
     evidence_24h: int
+
+
+class HeartbeatSite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    uncertainty_m: float = Field(ge=0, le=1_000_000)
+    source: str = Field(min_length=1, max_length=32)
+
+
+class SuppressedCounts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repeats: int = Field(ge=0)
+    residual_heat: int = Field(ge=0)
+    reflection: int = Field(ge=0)
+    weak: int = Field(ge=0)
+    ground_repeats: int = Field(ge=0)
+
+
+class Heartbeat(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    device_id: str = Field(min_length=1, max_length=128)
+    version: str = Field(min_length=1, max_length=64)
+    fps: float = Field(ge=0, le=1000)
+    latency_ms_p95: float | None = Field(ge=0, le=600_000)
+    link: Literal["up", "down", "none", "?"]
+    queue_pending: int = Field(ge=0)
+    camera_moves: int = Field(ge=0)
+    active_tracks: int = Field(ge=0)
+    last_frame_age_s: float | None = Field(ge=0)
+    sync_online: bool | None
+    site: HeartbeatSite | None = None
+    platform: str = Field(min_length=1, max_length=32)
+    suppressed: SuppressedCounts
+
+
+class HeartbeatReply(BaseModel):
+    device_id: str
+    received_at: datetime
+    interval_s: float
