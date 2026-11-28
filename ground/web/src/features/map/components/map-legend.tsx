@@ -100,18 +100,19 @@ export function MapLegend({ resolution, showHeat }: MapLegendProps) {
               key={status}
               label={STATUS_NAME[status]}
               glyph={
-                <svg
-                  aria-hidden
-                  viewBox="0 0 24 24"
-                  className="size-3 shrink-0"
+                <span
+                  data-testid="status-key-chip"
+                  className="flex size-3 shrink-0 items-center justify-center rounded-xs bg-map-halo"
                 >
-                  <path
-                    d={STATUS_SYMBOL_PATH[status]}
-                    className={STATUS_KEY[status]}
-                    fill={STATUS_SYMBOL_FILLED[status] ? undefined : "none"}
-                    strokeWidth={STATUS_SYMBOL_FILLED[status] ? 0 : 2.5}
-                  />
-                </svg>
+                  <svg aria-hidden viewBox="0 0 24 24" className="size-2.5">
+                    <path
+                      d={STATUS_SYMBOL_PATH[status]}
+                      className={STATUS_KEY[status]}
+                      fill={STATUS_SYMBOL_FILLED[status] ? undefined : "none"}
+                      strokeWidth={STATUS_SYMBOL_FILLED[status] ? 0 : 2.5}
+                    />
+                  </svg>
+                </span>
               }
             />
           ))}

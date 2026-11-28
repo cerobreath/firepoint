@@ -59,7 +59,7 @@ function SelectionReticle() {
     <svg
       aria-hidden
       viewBox="0 0 52 52"
-      className="pointer-events-none absolute top-1/2 left-1/2 size-[52px] -translate-x-1/2 -translate-y-1/2 overflow-visible stroke-primary"
+      className="pointer-events-none absolute top-1/2 left-1/2 size-[52px] -translate-x-1/2 -translate-y-1/2 overflow-visible stroke-map-reticle"
       fill="none"
       strokeWidth={1.5}
     >
@@ -128,7 +128,7 @@ export function MapMarker({
         onClick={() => onSelect(lead.key)}
         aria-label={`Detection ${label}, ${statusName}`}
         aria-current={selected ? "true" : undefined}
-        className="pointer-events-auto size-5 rounded-none p-0 hover:bg-transparent focus-visible:ring-0 focus-visible:outline-1 focus-visible:outline-primary active:not-aria-[haspopup]:translate-y-0 dark:hover:bg-transparent"
+        className="pointer-events-auto size-5 rounded-none p-0 hover:bg-transparent focus-visible:ring-0 focus-visible:outline-1 focus-visible:outline-map-reticle active:not-aria-[haspopup]:translate-y-0 dark:hover:bg-transparent"
       >
         <StatusSymbol status={lead.status} />
       </Button>
