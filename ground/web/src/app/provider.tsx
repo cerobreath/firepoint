@@ -15,6 +15,7 @@ import { toast } from "sonner"
 import { ThemeProvider } from "@/components/theme-provider"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { DEFAULT_COLOR_SCHEME, THEME_STORAGE_KEY } from "@/hooks/use-app-theme"
 import { useOperatorToken } from "@/lib/auth"
 import { openEventStream, type StreamEvent } from "@/lib/event-stream"
 import { queryConfig } from "@/lib/react-query"
@@ -80,7 +81,10 @@ export function AppProvider({
     () => queryClient ?? new QueryClient({ defaultOptions: queryConfig })
   )
   return (
-    <ThemeProvider defaultTheme="dark" storageKey="fp-ground-theme">
+    <ThemeProvider
+      defaultTheme={DEFAULT_COLOR_SCHEME}
+      storageKey={THEME_STORAGE_KEY}
+    >
       <QueryClientProvider client={client}>
         <TooltipProvider>
           <LiveSync>{children}</LiveSync>
