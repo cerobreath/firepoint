@@ -332,7 +332,7 @@ async def review(pool: asyncpg.Pool, key: str, new_status: str, note: str | None
     return ReviewOut(candidate_key=key, status=new_status, revision=r["revision"], status_changed_at=r["status_changed_at"])
 
 
-async def list_devices(pool: asyncpg.Pool) -> list[dict]:
+async def list_devices(pool: asyncpg.Pool, *, include_diagnostics: bool) -> list[dict]:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """SELECT d.device_id, d.label, d.created_at, d.revoked_at, d.last_seen_at, d.last_heartbeat_at,
@@ -340,7 +340,11 @@ async def list_devices(pool: asyncpg.Pool) -> list[dict]:
                       (SELECT count(*) FROM evidence e WHERE e.device_id = d.device_id AND e.ingested_at > now() - interval '24 hours') AS evidence_24h
                FROM devices d ORDER BY d.device_id"""
         )
-    return [{**dict(r), "state": liveness(r["heartbeat_age_s"], r["revoked_at"] is not None)} for r in rows]
+    devices = [{**dict(r), "state": liveness(r["heartbeat_age_s"], r["revoked_at"] is not None)} for r in rows]
+    if not include_diagnostics:
+        for device in devices:
+            del device["status"]
+    return devices
 
 
 async def stats(pool: asyncpg.Pool) -> dict:

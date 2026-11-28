@@ -243,8 +243,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await service.surface(request.app.state.pool, _parse_bbox(bbox), min_p, limit)
 
     @app.get("/api/v1/devices")
-    async def devices(request: Request, _: Principal = Depends(reader)):
-        return await service.list_devices(request.app.state.pool)
+    async def devices(request: Request, who: Principal = Depends(reader)):
+        return await service.list_devices(request.app.state.pool, include_diagnostics=who.kind == "operator")
 
     @app.get("/api/v1/stats")
     async def stats(request: Request, _: Principal = Depends(reader)):
