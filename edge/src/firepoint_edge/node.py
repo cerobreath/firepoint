@@ -102,6 +102,38 @@ def _ground_distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
     return math.hypot(dn, de)
 
 
+EVIDENCE_FRAME_MAX_WIDTH = 640
+EVIDENCE_FRAME_MAX_BYTES = 60_000
+EVIDENCE_FRAME_MIN_WIDTH = 240
+EVIDENCE_FRAME_QUALITIES = (85, 75, 65, 55, 45, 35)
+EVIDENCE_BOX_BGR = (195, 220, 230)
+
+
+def evidence_frame_jpeg(gray: np.ndarray, bbox: tuple[int, int, int, int], label: str) -> bytes | None:
+    if gray.size == 0:
+        return None
+    img = cv2.applyColorMap(gray, cv2.COLORMAP_INFERNO) if gray.ndim == 2 else gray.copy()
+    scale = min(1.0, EVIDENCE_FRAME_MAX_WIDTH / img.shape[1])
+    if scale < 1.0:
+        img = cv2.resize(img, (round(img.shape[1] * scale), round(img.shape[0] * scale)), interpolation=cv2.INTER_AREA)
+    x, y, w, h = (round(v * scale) for v in bbox)
+    pad = 4
+    top_left = (max(0, x - pad), max(0, y - pad))
+    bottom_right = (min(img.shape[1] - 1, x + w + pad), min(img.shape[0] - 1, y + h + pad))
+    cv2.rectangle(img, top_left, bottom_right, (0, 0, 0), 4)
+    cv2.rectangle(img, top_left, bottom_right, EVIDENCE_BOX_BGR, 2)
+    text_y = top_left[1] - 8 if top_left[1] > 24 else bottom_right[1] + 20
+    cv2.putText(img, label, (top_left[0], text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 4, cv2.LINE_AA)
+    cv2.putText(img, label, (top_left[0], text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, EVIDENCE_BOX_BGR, 1, cv2.LINE_AA)
+    while img.shape[1] >= EVIDENCE_FRAME_MIN_WIDTH:
+        for quality in EVIDENCE_FRAME_QUALITIES:
+            ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
+            if ok and len(jpg) <= EVIDENCE_FRAME_MAX_BYTES:
+                return jpg.tobytes()
+        img = cv2.resize(img, (img.shape[1] * 3 // 4, img.shape[0] * 3 // 4), interpolation=cv2.INTER_AREA)
+    return None
+
+
 def make_evidence(
     tr: Track, cfg: EdgeConfig, frame_shape: tuple[int, int], t_utc: datetime, crop_path: str | None, verified: str = "", placement: Placement | None = None
 ) -> Evidence:
@@ -533,13 +565,11 @@ class EdgeNode:
         return tr.peak_z <= limit * region.peak_z and region.peak_z <= limit * tr.peak_z
 
     def _save_crop(self, gray: np.ndarray, tr: Track) -> str | None:
-        x, y, w, h = tr.bbox
-        pad = max(w, h) // 2 + 8
-        crop = gray[max(0, y - pad) : y + h + pad, max(0, x - pad) : x + w + pad]
-        if crop.size == 0:
+        jpg = evidence_frame_jpeg(gray, tr.bbox, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}")
+        if jpg is None:
             return None
         p = self.cfg.data_dir / "crops" / f"{self.cfg.device_id}-{tr.track_id}-{int(time.time() * 1000)}.jpg"
-        cv2.imwrite(str(p), cv2.applyColorMap(crop, cv2.COLORMAP_INFERNO), [cv2.IMWRITE_JPEG_QUALITY, 80])
+        p.write_bytes(jpg)
         return str(p)
 
     def _link(self) -> str:

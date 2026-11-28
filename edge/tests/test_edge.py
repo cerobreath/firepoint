@@ -608,3 +608,38 @@ def test_hotspot_re_tracked_after_a_long_occlusion_does_not_alert_again(tmp_path
         frames.append(f)
     _node, alerts = _run_node(tmp_path, frames)
     assert len(alerts) == 1, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
+
+
+def test_evidence_frame_shows_the_whole_scene_with_the_detection_boxed():
+    import cv2
+    import numpy as np
+
+    from firepoint_edge.node import EVIDENCE_FRAME_MAX_BYTES, evidence_frame_jpeg
+
+    yy, xx = np.mgrid[0:512, 0:640]
+    gray = ((np.sin(xx / 40) + np.cos(yy / 30)) * 50 + 120).astype(np.uint8)
+    jpg = evidence_frame_jpeg(gray, (300, 200, 12, 18), "#7 hotspot z5.4")
+    assert jpg is not None and len(jpg) <= EVIDENCE_FRAME_MAX_BYTES
+    img = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
+    assert img.shape[:2] == (512, 640)
+
+
+def test_evidence_frame_shrinks_until_noisy_scenes_fit_the_limit():
+    import numpy as np
+
+    from firepoint_edge.node import EVIDENCE_FRAME_MAX_BYTES, evidence_frame_jpeg
+
+    noise = np.random.default_rng(3).integers(0, 255, (512, 640), dtype=np.uint8)
+    jpg = evidence_frame_jpeg(noise, (300, 200, 12, 18), "#7 hotspot z5.4")
+    assert jpg is not None and len(jpg) <= EVIDENCE_FRAME_MAX_BYTES
+
+
+def test_evidence_frame_scales_wide_sources_down_to_640():
+    import cv2
+    import numpy as np
+
+    from firepoint_edge.node import evidence_frame_jpeg
+
+    gray = np.full((720, 1280), 90, dtype=np.uint8)
+    img = cv2.imdecode(np.frombuffer(evidence_frame_jpeg(gray, (600, 300, 40, 40), "#1 hotspot z6.0"), np.uint8), cv2.IMREAD_COLOR)
+    assert img.shape[1] == 640
