@@ -48,6 +48,7 @@ export const LAYER = {
   base: "base",
   dim: "dim",
   ownAccuracy: "own-accuracy",
+  nodeAccuracy: "node-accuracy",
 } as const
 
 export const heatLayerId = (res: number) => `heat-fill-r${res}`
@@ -57,6 +58,7 @@ export const SOURCE = {
   dim: "dim",
   heat: "heat",
   ownAccuracy: "own-accuracy",
+  nodeAccuracy: "node-accuracy",
 } as const
 
 const BASE_PAINT = { "raster-fade-duration": 150 }

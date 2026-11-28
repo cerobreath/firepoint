@@ -3,10 +3,13 @@ import type { GeoJSONSource, MapMouseEvent } from "maplibre-gl"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { useNavigate } from "react-router"
 import { toast } from "sonner"
 
+import { paths } from "@/config/paths"
 import { useAppTheme } from "@/hooks/use-app-theme"
 import { useShouldReduceMotion } from "@/hooks/use-should-reduce-motion"
+import { useDevices } from "@/lib/api/devices/get-devices"
 import { storeMapViewport } from "@/lib/map-viewport"
 import { DURATION } from "@/lib/motion"
 import type { Candidate, Surface } from "@/types/api"
@@ -75,6 +78,31 @@ const accuracyCircle = ({ lng, lat, accuracyM }: OwnPosition) => {
   }
 }
 
+const CROSS_GLYPH =
+  '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 3v14M3 10h14" stroke="#12110D" stroke-width="5" stroke-linecap="round"/><path d="M10 3v14M3 10h14" stroke="#E6DCC3" stroke-width="2" stroke-linecap="round"/></svg>'
+
+const groundNodeElement = (
+  label: string,
+  online: boolean,
+  onOpen: () => void
+) => {
+  const element = document.createElement("button")
+  element.type = "button"
+  element.setAttribute("aria-label", `Ground node ${label}, open live camera`)
+  element.style.cssText = `display:flex;align-items:center;gap:4px;background:none;border:0;padding:0;cursor:pointer;opacity:${online ? 1 : 0.5}`
+  element.innerHTML = CROSS_GLYPH
+  const plate = document.createElement("span")
+  plate.textContent = label
+  plate.style.cssText =
+    "font:13px/16px B612,sans-serif;color:#ECE6D6;background:rgba(18,17,13,.75);padding:2px 4px;border-radius:2px;white-space:nowrap"
+  element.appendChild(plate)
+  element.addEventListener("click", (event) => {
+    event.stopPropagation()
+    onOpen()
+  })
+  return element
+}
+
 const ownPositionElement = () => {
   const element = document.createElement("div")
   element.setAttribute("aria-label", "Your location")
@@ -136,6 +164,8 @@ export function SituationMap({
   const markerHosts = useMemo(() => new MarkerHosts(), [])
   const easedKey = useRef<string | null>(null)
   const [ownPosition, setOwnPosition] = useState<OwnPosition | null>(null)
+  const devices = useDevices()
+  const navigate = useNavigate()
   const [locating, setLocating] = useState(false)
   const [cursor, setCursor] = useState<Position | null>(null)
   const [basemap, setBasemap] = useState<Basemap>("satellite")
@@ -199,6 +229,21 @@ export function SituationMap({
           maxzoom,
           paint: HEAT_PAINT,
         })
+      instance.addSource(SOURCE.nodeAccuracy, {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      })
+      instance.addLayer({
+        id: LAYER.nodeAccuracy,
+        type: "line",
+        source: SOURCE.nodeAccuracy,
+        paint: {
+          "line-color": "#E6DCC3",
+          "line-opacity": 0.7,
+          "line-width": 1,
+          "line-dasharray": [3, 3],
+        },
+      })
       instance.addSource(SOURCE.ownAccuracy, {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
@@ -372,6 +417,49 @@ export function SituationMap({
       marker.remove()
     }
   }, [map, ownPosition])
+
+  const groundNodes = useMemo(
+    () =>
+      (devices.data ?? []).flatMap((device) => {
+        const site = device.status?.site
+        if (!site || device.revoked_at) return []
+        return [
+          {
+            id: device.device_id,
+            label: device.label ?? device.device_id,
+            online: device.state === "online",
+            site,
+          },
+        ]
+      }),
+    [devices.data]
+  )
+
+  useEffect(() => {
+    if (!map) return
+    map.getSource<GeoJSONSource>(SOURCE.nodeAccuracy)?.setData({
+      type: "FeatureCollection",
+      features: groundNodes.map(({ site }) =>
+        accuracyCircle({
+          lng: site.lon,
+          lat: site.lat,
+          accuracyM: site.uncertainty_m,
+        })
+      ),
+    })
+    const markers = groundNodes.map(({ id, label, online, site }) =>
+      new maplibregl.Marker({
+        element: groundNodeElement(label, online, () =>
+          navigate(paths.camera.getHref(id))
+        ),
+        anchor: "left",
+        offset: [-10, 0],
+      })
+        .setLngLat([site.lon, site.lat])
+        .addTo(map)
+    )
+    return () => markers.forEach((marker) => marker.remove())
+  }, [map, groundNodes, navigate])
 
   const showMyLocation = () => {
     if (!("geolocation" in navigator)) {

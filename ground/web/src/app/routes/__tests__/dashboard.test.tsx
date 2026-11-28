@@ -320,6 +320,17 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     vi.unstubAllGlobals()
   })
 
+  it("places the ground node on the map and opens its live camera on click", async () => {
+    const { router } = renderApp()
+    const node = await screen.findByRole("button", {
+      name: /^Ground node .+, open live camera$/,
+    })
+    await userEvent.click(node)
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/sensors/fp-edge-01/live")
+    )
+  })
+
   it("switches the cursor coordinates between DD and DMS (map-status-bar, coordinate-format-menu)", async () => {
     renderApp()
     const position = await screen.findByLabelText("Cursor position")
