@@ -12,6 +12,9 @@ export const KEYMAP = {
   selectPrevious: { key: "ArrowUp", repeats: true },
   openRow: [{ key: "Enter" }, { key: " " }],
   closePane: { key: "Escape" },
+  fullScreen: { key: "f" },
+  pauseLive: { key: " " },
+  snapshot: { key: "s" },
 } as const satisfies Record<string, Keys>
 
 export type KeymapAction = keyof typeof KEYMAP

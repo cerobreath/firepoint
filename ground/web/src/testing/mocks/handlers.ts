@@ -8,6 +8,7 @@ import type {
   Feed,
   Readiness,
   ReviewStatus,
+  StreamStatus,
   Surface,
   Whoami,
 } from "@/types/api"
@@ -64,6 +65,7 @@ export const db = {
   surface: kyivSurface(),
   feeds: [] as Feed[],
   devices: [] as Device[],
+  streams: {} as Record<string, StreamStatus>,
   readiness: READY,
   session: null as Whoami | null,
   entra: true,
@@ -77,6 +79,7 @@ export type DbSeed = {
   surface?: Surface
   feeds?: Feed[]
   devices?: Device[]
+  streams?: Record<string, StreamStatus>
   readiness?: Readiness
 }
 
@@ -91,6 +94,7 @@ export const resetDb = (seed: DbSeed = {}) => {
   db.surface = seed.surface ?? kyivSurface()
   db.feeds = seed.feeds ?? kyivFeeds()
   db.devices = seed.devices ?? kyivDevices()
+  db.streams = seed.streams ?? {}
   db.readiness = seed.readiness ?? READY
 }
 resetDb()
@@ -143,6 +147,38 @@ const lastIngest = () =>
     .flatMap((c) => c.properties.evidence.map((e) => e.observed_at))
     .sort()
     .at(-1) ?? null
+
+export const NO_FRAMES_YET: StreamStatus = {
+  watchers: 0,
+  requested_fps: 0,
+  last_frame_at: null,
+  last_frame_seq: null,
+  frames_per_s_recent: 0,
+}
+
+export const JPEG_BYTES = new Uint8Array([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0xff, 0xd9,
+])
+
+const MJPEG_BOUNDARY = "frame"
+
+const streamOf = (deviceId: string) => db.streams[deviceId] ?? NO_FRAMES_YET
+
+const deviceNotFound = () =>
+  HttpResponse.json({ detail: "device not found" }, { status: 404 })
+
+const knownDevice = (deviceId: string) =>
+  db.devices.some((device) => device.device_id === deviceId)
+
+const mjpegBody = () => {
+  const head = new TextEncoder().encode(
+    `--${MJPEG_BOUNDARY}\r\nContent-Type: image/jpeg\r\nContent-Length: ${JPEG_BYTES.length}\r\n\r\n`
+  )
+  const body = new Uint8Array(head.length + JPEG_BYTES.length)
+  body.set(head)
+  body.set(JPEG_BYTES, head.length)
+  return body
+}
 
 export const findCandidate = (key: string) =>
   db.candidates.find((c) => c.id === key)
@@ -243,6 +279,37 @@ export const handlers = [
   }),
 
   http.get("*/api/v1/devices", () => HttpResponse.json(db.devices)),
+
+  http.get("*/api/v1/devices/:id/stream-status", ({ params }) => {
+    const deviceId = String(params.id)
+    return knownDevice(deviceId)
+      ? HttpResponse.json(streamOf(deviceId))
+      : deviceNotFound()
+  }),
+
+  http.get("*/api/v1/devices/:id/frame", ({ params, request }) => {
+    db.requests.push(request.clone())
+    const stream = streamOf(String(params.id))
+    if (stream.last_frame_at === null || stream.last_frame_seq === null)
+      return HttpResponse.json({ detail: "no frame yet" }, { status: 404 })
+    return new HttpResponse(JPEG_BYTES, {
+      headers: {
+        "Content-Type": "image/jpeg",
+        "X-Captured-At": stream.last_frame_at,
+        "X-Frame-Seq": String(stream.last_frame_seq),
+      },
+    })
+  }),
+
+  http.get("*/api/v1/devices/:id/live.mjpg", ({ params }) =>
+    knownDevice(String(params.id))
+      ? new HttpResponse(mjpegBody(), {
+          headers: {
+            "Content-Type": `multipart/x-mixed-replace; boundary=${MJPEG_BOUNDARY}`,
+          },
+        })
+      : deviceNotFound()
+  ),
 
   http.get("*/readyz", () =>
     HttpResponse.json(db.readiness, { status: db.readiness.ok ? 200 : 503 })

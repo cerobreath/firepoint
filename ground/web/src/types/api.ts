@@ -187,6 +187,7 @@ export const deviceDiagnosticsSchema = z.object({
     .nullable()
     .optional(),
   platform: z.string(),
+  preview_url: z.string().nullable().optional(),
   suppressed: z.object({
     repeats: z.number(),
     residual_heat: z.number(),
@@ -210,6 +211,15 @@ export const deviceSchema = z.object({
   evidence_24h: z.number(),
 })
 export type Device = z.infer<typeof deviceSchema>
+
+export const streamStatusSchema = z.object({
+  watchers: z.number(),
+  requested_fps: z.number(),
+  last_frame_at: z.string().nullable(),
+  last_frame_seq: z.number().nullable(),
+  frames_per_s_recent: z.number(),
+})
+export type StreamStatus = z.infer<typeof streamStatusSchema>
 
 export const statsSchema = z.object({
   evidence: z.number(),
