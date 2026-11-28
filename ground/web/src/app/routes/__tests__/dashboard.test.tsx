@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-import { db, resetDb } from "@/testing/mocks/handlers"
+import { resetDb } from "@/testing/mocks/handlers"
 import { mapCalls } from "@/testing/mocks/maplibre"
 import { renderApp, screen, waitFor, within } from "@/testing/test-utils"
 
@@ -14,7 +14,7 @@ beforeEach(() => {
   mapCalls.length = 0
 })
 
-describe("dashboard route (stats-summary, device-status, sign-in-dialog, situation-map)", () => {
+describe("dashboard route (stats-summary, device-status, situation-map)", () => {
   it("stats-summary and device-status show the ground station state", async () => {
     renderApp()
     const stats = await screen.findByLabelText("Queue statistics")
@@ -64,34 +64,6 @@ describe("dashboard route (stats-summary, device-status, sign-in-dialog, situati
       "data-state",
       "active"
     )
-  })
-
-  it("sign-in-dialog rejects a wrong token and accepts the operator token", async () => {
-    renderApp()
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Sign in" })
-    )
-    const input = await screen.findByLabelText("Operator token")
-    await userEvent.type(input, "definitely-not-a-valid-token")
-    await userEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Sign in",
-      })
-    )
-    expect(
-      await screen.findByText("Token rejected by the ground station.")
-    ).toBeInTheDocument()
-
-    await userEvent.clear(input)
-    await userEvent.type(input, db.operatorToken)
-    await userEvent.click(
-      within(screen.getByRole("dialog")).getByRole("button", {
-        name: "Sign in",
-      })
-    )
-    expect(
-      await screen.findByRole("button", { name: "operator · sign out" })
-    ).toBeInTheDocument()
   })
 
   it("unknown paths render the not-found route", async () => {

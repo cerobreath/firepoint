@@ -1,4 +1,5 @@
 import type { ReviewStatus } from "@/types/api"
+import { safeReturnTo } from "@/utils/return-to"
 
 export type QueueFilter = ReviewStatus | "all"
 
@@ -14,6 +15,15 @@ export const paths = {
       if (opts.candidate) q.set("candidate", opts.candidate)
       const s = q.toString()
       return s ? `/?${s}` : "/"
+    },
+  },
+  signIn: {
+    path: "/sign-in",
+    getHref: (returnTo?: string | null) => {
+      const safe = safeReturnTo(returnTo)
+      return safe && safe !== "/"
+        ? `/sign-in?return_to=${encodeURIComponent(safe)}`
+        : "/sign-in"
     },
   },
 } as const

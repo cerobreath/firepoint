@@ -1,6 +1,6 @@
 import { http, HttpResponse } from "msw"
 
-import type { Candidate, ReviewStatus } from "@/types/api"
+import type { Candidate, ReviewStatus, Whoami } from "@/types/api"
 
 import {
   createCandidate,
@@ -9,12 +9,34 @@ import {
   emptySurface,
 } from "../data-generators"
 
+export const entraOperator: Whoami = {
+  name: "Olena Kovalenko",
+  email: "operator@example.org",
+  roles: ["reader", "writer"],
+  via: "entra",
+}
+
+export const tokenOperator: Whoami = {
+  name: "operator",
+  email: null,
+  roles: ["reader", "writer"],
+  via: "token",
+}
+
+export const LOGOUT_URL = "https://login.example.org/logout"
+
 export const db = {
   operatorToken: "test-operator-token-0001",
   candidates: [] as Candidate[],
+  session: null as Whoami | null,
+  entra: true,
+  requests: [] as Request[],
 }
 
 export const resetDb = () => {
+  db.session = null
+  db.entra = true
+  db.requests = []
   db.candidates = [
     createCandidate({
       rank: 1,
@@ -38,8 +60,14 @@ export const resetDb = () => {
 }
 resetDb()
 
-const isOperator = (request: Request) =>
-  request.headers.get("authorization") === `Bearer ${db.operatorToken}`
+const principalOf = (request: Request): Whoami | null => {
+  const auth = request.headers.get("authorization")
+  if (auth) return auth === `Bearer ${db.operatorToken}` ? tokenOperator : null
+  return db.session
+}
+
+const unauthorized = () =>
+  HttpResponse.json({ detail: "not signed in" }, { status: 401 })
 
 export const handlers = [
   http.get("*/api/v1/candidates", ({ request }) => {
@@ -56,11 +84,8 @@ export const handlers = [
       : HttpResponse.json({ detail: "candidate not found" }, { status: 404 })
   }),
   http.post("*/api/v1/candidates/:key/review", async ({ params, request }) => {
-    if (!isOperator(request))
-      return HttpResponse.json(
-        { detail: "operator token required" },
-        { status: 401 }
-      )
+    db.requests.push(request.clone())
+    if (!principalOf(request)?.roles.includes("writer")) return unauthorized()
     const body = (await request.json()) as {
       status: ReviewStatus
       expected_revision: number
@@ -84,11 +109,16 @@ export const handlers = [
   http.get("*/api/v1/surface", () => HttpResponse.json(emptySurface)),
   http.get("*/api/v1/devices", () => HttpResponse.json([createDevice()])),
   http.get("*/api/v1/stats", () => HttpResponse.json(createStats())),
-  http.get("*/api/v1/whoami", ({ request }) =>
-    HttpResponse.json(
-      isOperator(request)
-        ? { kind: "operator", name: "operator", can_review: true }
-        : { kind: "anonymous", name: "public", can_review: false }
-    )
+  http.get("*/api/v1/whoami", ({ request }) => {
+    const principal = principalOf(request)
+    return principal ? HttpResponse.json(principal) : unauthorized()
+  }),
+  http.get("*/api/v1/auth/config", () =>
+    HttpResponse.json({ entra: db.entra })
   ),
+  http.post("*/api/v1/auth/logout", ({ request }) => {
+    db.requests.push(request.clone())
+    db.session = null
+    return HttpResponse.json({ logout_url: LOGOUT_URL })
+  }),
 ]

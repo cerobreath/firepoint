@@ -1,0 +1,67 @@
+import { useQueryClient } from "@tanstack/react-query"
+import { type ReactNode, useEffect } from "react"
+import { Navigate, useLocation } from "react-router"
+
+import { Button } from "@/components/ui/button"
+import {
+  Empty,
+  EmptyContent,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyTitle,
+} from "@/components/ui/empty"
+import { Spinner } from "@/components/ui/spinner"
+import { paths } from "@/config/paths"
+import { isUnauthorized } from "@/lib/api-error"
+import { onUnauthorized } from "@/lib/auth"
+
+import { useWhoami, whoamiQueryKeyRoot } from "../api/get-whoami"
+
+export function RequireAuth({ children }: { children: ReactNode }) {
+  const whoami = useWhoami()
+  const location = useLocation()
+  const queryClient = useQueryClient()
+
+  useEffect(
+    () =>
+      onUnauthorized(() =>
+        queryClient.invalidateQueries({
+          queryKey: whoamiQueryKeyRoot,
+          predicate: (query) => query.state.status === "success",
+        })
+      ),
+    [queryClient]
+  )
+
+  if (whoami.isPending)
+    return (
+      <div className="flex h-svh items-center justify-center bg-background">
+        <Spinner aria-label="Checking your session" />
+      </div>
+    )
+
+  if (isUnauthorized(whoami.error))
+    return (
+      <Navigate
+        replace
+        to={paths.signIn.getHref(`${location.pathname}${location.search}`)}
+      />
+    )
+
+  if (whoami.isError)
+    return (
+      <Empty className="min-h-svh">
+        <EmptyHeader>
+          <EmptyTitle>Ground station unreachable</EmptyTitle>
+          <EmptyDescription>
+            Your session could not be checked. Try again in a moment.
+          </EmptyDescription>
+        </EmptyHeader>
+        <EmptyContent>
+          <Button onClick={() => whoami.refetch()}>Try again</Button>
+        </EmptyContent>
+      </Empty>
+    )
+
+  return children
+}

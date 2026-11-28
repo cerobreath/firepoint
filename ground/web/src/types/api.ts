@@ -156,9 +156,23 @@ export const statsSchema = z.object({
 })
 export type Stats = z.infer<typeof statsSchema>
 
+export const principalViaSchema = z.enum(["entra", "token"])
+export type PrincipalVia = z.infer<typeof principalViaSchema>
+
 export const whoamiSchema = z.object({
-  kind: z.enum(["operator", "anonymous"]),
   name: z.string(),
-  can_review: z.boolean(),
+  email: z.string().nullable(),
+  roles: z.array(z.string()),
+  via: principalViaSchema,
 })
 export type Whoami = z.infer<typeof whoamiSchema>
+
+export const authConfigSchema = z.object({
+  entra: z.boolean(),
+})
+export type AuthConfig = z.infer<typeof authConfigSchema>
+
+export const signOutResultSchema = z.object({
+  logout_url: z.string(),
+})
+export type SignOutResult = z.infer<typeof signOutResultSchema>

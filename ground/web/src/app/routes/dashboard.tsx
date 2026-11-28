@@ -6,7 +6,8 @@ import { Separator } from "@/components/ui/separator"
 import { type QueueFilter } from "@/config/paths"
 import { team } from "@/config/team"
 import { useWhoami } from "@/features/auth/api/get-whoami"
-import { SignInDialog } from "@/features/auth/components/sign-in-dialog"
+import { AccountChip } from "@/features/auth/components/account-chip"
+import { canReview } from "@/features/auth/utils/roles"
 import { useCandidates } from "@/features/candidates/api/get-candidates"
 import { CandidateDetail } from "@/features/candidates/components/candidate-detail"
 import { CandidateQueue } from "@/features/candidates/components/candidate-queue"
@@ -85,7 +86,7 @@ export default function DashboardRoute() {
             {live}
           </Badge>
           <TeamDialog />
-          <SignInDialog />
+          <AccountChip />
         </div>
       </header>
 
@@ -112,7 +113,7 @@ export default function DashboardRoute() {
             <div className="max-h-[60%] min-h-0 overflow-y-auto border-t">
               <CandidateDetail
                 candidateKey={selected}
-                canReview={!!whoami.data?.can_review}
+                canReview={canReview(whoami.data)}
               />
             </div>
           )}

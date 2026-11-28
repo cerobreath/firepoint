@@ -8,9 +8,15 @@ import { type Whoami, whoamiSchema } from "@/types/api"
 export const getWhoami = async (): Promise<Whoami> =>
   parse(whoamiSchema, await api.get("/api/v1/whoami"))
 
+export const whoamiQueryKeyRoot = ["whoami"] as const
+
 export const getWhoamiQueryOptions = (token: string | null) =>
   queryOptions({
-    queryKey: ["whoami", token ? "token" : "anonymous", token?.slice(-6)],
+    queryKey: [
+      ...whoamiQueryKeyRoot,
+      token ? "token" : "session",
+      token?.slice(-6),
+    ],
     queryFn: getWhoami,
     retry: false,
   })

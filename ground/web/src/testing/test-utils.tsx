@@ -7,7 +7,7 @@ import { AppProvider } from "@/app/provider"
 import { routes } from "@/app/router"
 import { setOperatorToken } from "@/lib/auth"
 
-import { db } from "./mocks/handlers"
+import { db, entraOperator } from "./mocks/handlers"
 
 export const createTestQueryClient = () =>
   new QueryClient({
@@ -23,8 +23,14 @@ export function renderWithProviders(ui: ReactElement) {
   )
 }
 
-export function renderApp(url = "/", { operator = false } = {}) {
-  setOperatorToken(operator ? db.operatorToken : null)
+export type SignedInAs = "entra" | "token" | "nobody"
+
+export function renderApp(
+  url = "/",
+  { as = "entra" }: { as?: SignedInAs } = {}
+) {
+  setOperatorToken(as === "token" ? db.operatorToken : null)
+  db.session = as === "entra" ? entraOperator : null
   const router = createMemoryRouter(routes, { initialEntries: [url] })
   return {
     router,

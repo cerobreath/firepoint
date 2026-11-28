@@ -26,7 +26,7 @@ const EVENTS: StreamEvent[] = [
 export function openEventStream(handlers: StreamHandlers): () => void {
   const token = getOperatorToken()
   const url = `${env.API_URL}/api/v1/stream${token ? `?access_token=${encodeURIComponent(token)}` : ""}`
-  const es = new EventSource(url)
+  const es = new EventSource(url, { withCredentials: true })
   es.addEventListener("hello", () => handlers.onOpen?.())
   es.onerror = () => handlers.onError?.()
   for (const name of EVENTS) {

@@ -2,9 +2,21 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
+@import "@fontsource/b612/400.css";
+@import "@fontsource/b612/700.css";
 @import "maplibre-gl/dist/maplibre-gl.css";
 
 @custom-variant dark (&:is(.dark *));
+
+@theme {
+  --font-display: "B612", ui-sans-serif, system-ui, sans-serif;
+  --color-ops-ground: #12110d;
+  --color-ops-text: #ece6d6;
+  --color-ops-muted: #b3ac96;
+  --color-ops-chalk: #e6dcc3;
+  --color-ops-line: #3a372b;
+  --color-ops-edge: #4d4634;
+}
 
 @theme inline {
   --font-heading: var(--font-sans);
