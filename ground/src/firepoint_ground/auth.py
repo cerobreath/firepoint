@@ -3,14 +3,23 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import logging
 import secrets
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Literal
 
 import asyncpg
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import HTTPException, Request, status
+from prometheus_client import Counter
+
+from .sessions import READER, SAFE_METHODS, WRITER, CookieNames, SessionStore, digest
+
+log = logging.getLogger(__name__)
+CSRF_REJECTED = Counter("fp_auth_csrf_rejected_total", "Cookie-authenticated unsafe requests refused", ["reason"])
+STATIC_TOKEN_ROLES = frozenset({READER, WRITER})
 
 _ph = PasswordHasher()
 _CACHE_TTL_S = 300.0
@@ -33,8 +42,25 @@ def _bearer(request: Request) -> str | None:
 
 @dataclass(frozen=True)
 class Principal:
-    kind: str
+    kind: Literal["device", "operator", "anonymous"]
     name: str
+    via: Literal["entra", "token"] | None = None
+    email: str | None = None
+    roles: frozenset[str] = field(default_factory=frozenset)
+
+
+def csrf_violation(request: Request, public_origin: str) -> str | None:
+    if request.headers.get("x-requested-with") != "fetch":
+        return "missing_x_requested_with"
+    origin = request.headers.get("origin")
+    fetch_site = request.headers.get("sec-fetch-site")
+    if origin is None and fetch_site is None:
+        return "no_origin"
+    if origin is not None and (not public_origin or origin.lower() != public_origin):
+        return "origin_mismatch"
+    if fetch_site is not None and fetch_site != "same-origin":
+        return "cross_site"
+    return None
 
 
 class DeviceAuth:
@@ -64,9 +90,13 @@ class DeviceAuth:
 
 
 class OperatorAuth:
-    def __init__(self, tokens: dict[str, str], public_read: bool):
+    def __init__(self, tokens: dict[str, str], public_read: bool, *, cookies: CookieNames, public_origin: str, idle_ttl_s: int):
         self._tokens = tokens
         self.public_read = public_read
+        self.cookies = cookies
+        self.public_origin = public_origin
+        self.idle_ttl_s = idle_ttl_s
+        self.sessions: SessionStore | None = None
 
     def _match(self, token: str | None) -> str | None:
         if not token:
@@ -76,14 +106,34 @@ class OperatorAuth:
                 return name
         return None
 
-    def require(self, request: Request, *, write: bool) -> Principal:
+    async def _session_principal(self, request: Request) -> Principal | None:
+        sid = request.cookies.get(self.cookies.session)
+        if self.sessions is None or not sid:
+            return None
+        record = await self.sessions.get_session(digest(sid), self.idle_ttl_s)
+        if record is None:
+            return None
+        if request.method not in SAFE_METHODS:
+            reason = csrf_violation(request, self.public_origin)
+            if reason:
+                CSRF_REJECTED.labels(reason).inc()
+                log.warning("cross-site request refused", extra={"reason": reason, "path": request.url.path, "oid_tail": str(record.oid)[-4:]})
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "cross-site request refused")
+        return Principal("operator", record.name, via="entra", email=record.email, roles=record.roles)
+
+    async def require(self, request: Request, *, write: bool) -> Principal:
         token = _bearer(request) or request.query_params.get("access_token")
         name = self._match(token)
         if name:
-            return Principal("operator", name)
+            return Principal("operator", name, via="token", roles=STATIC_TOKEN_ROLES)
+        who = await self._session_principal(request)
+        if who is not None:
+            if write and WRITER not in who.roles:
+                raise HTTPException(status.HTTP_403_FORBIDDEN, "operator role required")
+            return who
         if not write and self.public_read:
             return Principal("anonymous", "public")
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "operator token required", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "operator sign-in required", headers={"WWW-Authenticate": "Bearer"})
 
 
 bearer = _bearer

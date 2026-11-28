@@ -1,0 +1,640 @@
+[
+  {
+    "rank": 1,
+    "key": "7110cd64",
+    "score": 100.0,
+    "conf": 1.0,
+    "sensors": ["sentinel-1", "sentinel-2", "sentinel-3"],
+    "site": "Energy site A (synthetic)",
+    "siteKind": "energy",
+    "siteDist": 0.0,
+    "lon": 30.687317,
+    "lat": 49.741201,
+    "first": "2026-09-09T08:00:00+00:00",
+    "last": "2026-09-12T11:00:00+00:00",
+    "unc": 15.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 1,
+      "survival": 1.0,
+      "score_p10": 85.4,
+      "score_p50": 100.0,
+      "score_p90": 100.0,
+      "top_n_rate": 1.0
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-09-09T08:00:00+00:00",
+        "conf": 0.81,
+        "mag": 26.4,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20260909T0800"
+      },
+      {
+        "sensor": "sentinel-2",
+        "kind": "active_fire",
+        "t": "2026-09-09T11:00:00+00:00",
+        "conf": 0.85,
+        "mag": 5.0,
+        "unit": "px",
+        "unc": 20.0,
+        "scene": "S2A_MSIL2A_20260909T1100"
+      },
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-09-09T14:00:00+00:00",
+        "conf": 0.99,
+        "mag": 23.9,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20260909T1400"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-09-10T13:00:00+00:00",
+        "conf": 0.57,
+        "mag": 5.06,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20260910T1300_ASC_36"
+      },
+      {
+        "sensor": "sentinel-2",
+        "kind": "burn_scar",
+        "t": "2026-09-11T06:00:00+00:00",
+        "conf": 0.81,
+        "mag": 0.22,
+        "unit": "dNBR",
+        "unc": 30.0,
+        "scene": "S2B_MSIL2A_20260911T0600"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-09-12T11:00:00+00:00",
+        "conf": 0.82,
+        "mag": 3.12,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20260912T1100_DSC_109"
+      }
+    ]
+  },
+  {
+    "rank": 2,
+    "key": "75fd8514",
+    "score": 92.0,
+    "conf": 0.933,
+    "sensors": ["sentinel-1", "sentinel-3"],
+    "site": "Energy site B (synthetic)",
+    "siteKind": "energy",
+    "siteDist": 0.0,
+    "lon": 31.602434,
+    "lat": 50.216268,
+    "first": "2026-09-21T05:00:00+00:00",
+    "last": "2026-09-24T10:00:00+00:00",
+    "unc": 15.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 2,
+      "survival": 0.995,
+      "score_p10": 24.1,
+      "score_p50": 82.1,
+      "score_p90": 100.0,
+      "top_n_rate": 0.995
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-09-21T05:00:00+00:00",
+        "conf": 0.84,
+        "mag": 31.7,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20260921T0500"
+      },
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-09-21T11:00:00+00:00",
+        "conf": 0.76,
+        "mag": 47.0,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20260921T1100"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-09-22T07:00:00+00:00",
+        "conf": 0.58,
+        "mag": 5.79,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20260922T0700_ASC_36"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-09-24T10:00:00+00:00",
+        "conf": 0.57,
+        "mag": 7.96,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20260924T1000_DSC_109"
+      }
+    ]
+  },
+  {
+    "rank": 3,
+    "key": "aa66f116",
+    "score": 77.0,
+    "conf": 0.875,
+    "sensors": ["sentinel-1", "sentinel-2"],
+    "site": "Transport site C (synthetic)",
+    "siteKind": "military",
+    "siteDist": 0.0,
+    "lon": 30.224051,
+    "lat": 49.538387,
+    "first": "2026-11-03T06:00:00+00:00",
+    "last": "2026-11-07T01:00:00+00:00",
+    "unc": 15.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 3,
+      "survival": 0.995,
+      "score_p10": 34.7,
+      "score_p50": 74.1,
+      "score_p90": 79.5,
+      "top_n_rate": 0.995
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-2",
+        "kind": "active_fire",
+        "t": "2026-11-03T06:00:00+00:00",
+        "conf": 0.68,
+        "mag": 6.0,
+        "unit": "px",
+        "unc": 20.0,
+        "scene": "S2A_MSIL2A_20261103T0600"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-11-04T06:00:00+00:00",
+        "conf": 0.61,
+        "mag": 8.35,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20261104T0600_ASC_36"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-11-06T08:00:00+00:00",
+        "conf": 0.61,
+        "mag": 5.56,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20261106T0800_DSC_109"
+      },
+      {
+        "sensor": "sentinel-2",
+        "kind": "burn_scar",
+        "t": "2026-11-07T01:00:00+00:00",
+        "conf": 0.62,
+        "mag": 0.3,
+        "unit": "dNBR",
+        "unc": 30.0,
+        "scene": "S2B_MSIL2A_20261107T0100"
+      }
+    ]
+  },
+  {
+    "rank": 4,
+    "key": "585185a6",
+    "score": 38.5,
+    "conf": 0.98,
+    "sensors": ["sentinel-1", "sentinel-2", "sentinel-3"],
+    "site": null,
+    "siteKind": null,
+    "siteDist": null,
+    "lon": 31.872584,
+    "lat": 50.134884,
+    "first": "2026-11-25T04:00:00+00:00",
+    "last": "2026-11-28T05:00:00+00:00",
+    "unc": 15.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 4,
+      "survival": 1.0,
+      "score_p10": 29.0,
+      "score_p50": 37.9,
+      "score_p90": 42.2,
+      "top_n_rate": 1.0
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-11-25T04:00:00+00:00",
+        "conf": 0.69,
+        "mag": 29.7,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261125T0400"
+      },
+      {
+        "sensor": "sentinel-2",
+        "kind": "active_fire",
+        "t": "2026-11-25T07:00:00+00:00",
+        "conf": 0.7,
+        "mag": 21.0,
+        "unit": "px",
+        "unc": 20.0,
+        "scene": "S2A_MSIL2A_20261125T0700"
+      },
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-11-25T10:00:00+00:00",
+        "conf": 0.76,
+        "mag": 29.8,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261125T1000"
+      },
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-11-25T16:00:00+00:00",
+        "conf": 0.68,
+        "mag": 13.5,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261125T1600"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-11-26T11:00:00+00:00",
+        "conf": 0.72,
+        "mag": 4.96,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20261126T1100_ASC_36"
+      },
+      {
+        "sensor": "sentinel-2",
+        "kind": "burn_scar",
+        "t": "2026-11-28T02:00:00+00:00",
+        "conf": 0.7,
+        "mag": 0.49,
+        "unit": "dNBR",
+        "unc": 30.0,
+        "scene": "S2B_MSIL2A_20261128T0200"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-11-28T05:00:00+00:00",
+        "conf": 0.6,
+        "mag": 7.83,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20261128T0500_DSC_109"
+      }
+    ]
+  },
+  {
+    "rank": 5,
+    "key": "f6a20e8d",
+    "score": 32.6,
+    "conf": 0.904,
+    "sensors": ["sentinel-2", "sentinel-3"],
+    "site": null,
+    "siteKind": null,
+    "siteDist": null,
+    "lon": 30.634223,
+    "lat": 49.412654,
+    "first": "2026-10-23T00:00:00+00:00",
+    "last": "2026-10-26T22:00:00+00:00",
+    "unc": 20.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 5,
+      "survival": 0.975,
+      "score_p10": 13.9,
+      "score_p50": 31.6,
+      "score_p90": 35.1,
+      "top_n_rate": 0.975
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-10-23T00:00:00+00:00",
+        "conf": 0.64,
+        "mag": 25.6,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261023T0000"
+      },
+      {
+        "sensor": "sentinel-2",
+        "kind": "active_fire",
+        "t": "2026-10-23T03:00:00+00:00",
+        "conf": 0.71,
+        "mag": 26.0,
+        "unit": "px",
+        "unc": 20.0,
+        "scene": "S2A_MSIL2A_20261023T0300"
+      },
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-10-23T06:00:00+00:00",
+        "conf": 0.67,
+        "mag": 5.0,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261023T0600"
+      },
+      {
+        "sensor": "sentinel-2",
+        "kind": "burn_scar",
+        "t": "2026-10-26T22:00:00+00:00",
+        "conf": 0.65,
+        "mag": 0.55,
+        "unit": "dNBR",
+        "unc": 30.0,
+        "scene": "S2B_MSIL2A_20261026T2200"
+      }
+    ]
+  },
+  {
+    "rank": 6,
+    "key": "6387b621",
+    "score": 16.7,
+    "conf": 0.52,
+    "sensors": ["sentinel-3"],
+    "site": "Transport site D (synthetic)",
+    "siteKind": "transport",
+    "siteDist": 182.3,
+    "lon": 31.541846,
+    "lat": 50.446173,
+    "first": "2026-11-09T18:00:00+00:00",
+    "last": "2026-11-09T18:00:00+00:00",
+    "unc": 1000.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 9,
+      "survival": 0.52,
+      "score_p10": 10.9,
+      "score_p50": 12.5,
+      "score_p90": 17.0,
+      "top_n_rate": 0.405
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-11-09T18:00:00+00:00",
+        "conf": 0.52,
+        "mag": 18.7,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261109T1800"
+      }
+    ]
+  },
+  {
+    "rank": 7,
+    "key": "8826c0cf",
+    "score": 14.6,
+    "conf": 0.6,
+    "sensors": ["sentinel-3"],
+    "site": "Transport site D (synthetic)",
+    "siteKind": "transport",
+    "siteDist": 546.5,
+    "lon": 31.545704,
+    "lat": 50.451142,
+    "first": "2026-11-09T06:00:00+00:00",
+    "last": "2026-11-09T06:00:00+00:00",
+    "unc": 1000.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 8,
+      "survival": 0.615,
+      "score_p10": 12.1,
+      "score_p50": 13.9,
+      "score_p90": 18.4,
+      "top_n_rate": 0.575
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-11-09T06:00:00+00:00",
+        "conf": 0.6,
+        "mag": 29.5,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261109T0600"
+      }
+    ]
+  },
+  {
+    "rank": 8,
+    "key": "0bd9599f",
+    "score": 13.0,
+    "conf": 0.36,
+    "sensors": ["sentinel-1"],
+    "site": null,
+    "siteKind": null,
+    "siteDist": null,
+    "lon": 29.94371,
+    "lat": 49.653824,
+    "first": "2026-11-17T09:00:00+00:00",
+    "last": "2026-11-19T08:00:00+00:00",
+    "unc": 15.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 9,
+      "survival": 0.63,
+      "score_p10": 10.5,
+      "score_p50": 12.9,
+      "score_p90": 14.1,
+      "top_n_rate": 0.49
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-11-17T09:00:00+00:00",
+        "conf": 0.36,
+        "mag": 8.93,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20261117T0900_ASC_36"
+      },
+      {
+        "sensor": "sentinel-1",
+        "kind": "backscatter_change",
+        "t": "2026-11-19T08:00:00+00:00",
+        "conf": 0.35,
+        "mag": 6.95,
+        "unit": "z",
+        "unc": 15.0,
+        "scene": "S1A_IW_GRDH_20261119T0800_DSC_109"
+      }
+    ]
+  },
+  {
+    "rank": 9,
+    "key": "ac239d17",
+    "score": 13.0,
+    "conf": 0.56,
+    "sensors": ["sentinel-3"],
+    "site": "Transport site D (synthetic)",
+    "siteKind": "transport",
+    "siteDist": 648.7,
+    "lon": 31.542807,
+    "lat": 50.452043,
+    "first": "2026-11-09T12:00:00+00:00",
+    "last": "2026-11-09T12:00:00+00:00",
+    "unc": 1000.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 9,
+      "survival": 0.6,
+      "score_p10": 11.2,
+      "score_p50": 12.2,
+      "score_p90": 15.2,
+      "top_n_rate": 0.455
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-11-09T12:00:00+00:00",
+        "conf": 0.56,
+        "mag": 6.0,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261109T1200"
+      }
+    ]
+  },
+  {
+    "rank": 10,
+    "key": "357b6fab",
+    "score": 11.5,
+    "conf": 0.34,
+    "sensors": ["sentinel-2"],
+    "site": null,
+    "siteKind": null,
+    "siteDist": null,
+    "lon": 31.236125,
+    "lat": 49.60344,
+    "first": "2026-11-20T18:00:00+00:00",
+    "last": "2026-11-22T13:00:00+00:00",
+    "unc": 20.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 11,
+      "survival": 0.53,
+      "score_p10": 6.6,
+      "score_p50": 11.1,
+      "score_p90": 11.8,
+      "top_n_rate": 0.245
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-2",
+        "kind": "active_fire",
+        "t": "2026-11-20T18:00:00+00:00",
+        "conf": 0.34,
+        "mag": 7.0,
+        "unit": "px",
+        "unc": 20.0,
+        "scene": "S2A_MSIL2A_20261120T1800"
+      },
+      {
+        "sensor": "sentinel-2",
+        "kind": "burn_scar",
+        "t": "2026-11-22T13:00:00+00:00",
+        "conf": 0.33,
+        "mag": 0.38,
+        "unit": "dNBR",
+        "unc": 30.0,
+        "scene": "S2B_MSIL2A_20261122T1300"
+      }
+    ]
+  },
+  {
+    "rank": 11,
+    "key": "9444d281",
+    "score": 11.0,
+    "conf": 0.49,
+    "sensors": ["sentinel-3"],
+    "site": "Transport site D (synthetic)",
+    "siteKind": "transport",
+    "siteDist": 733.9,
+    "lon": 31.534633,
+    "lat": 50.444185,
+    "first": "2026-11-10T00:00:00+00:00",
+    "last": "2026-11-10T00:00:00+00:00",
+    "unc": 1000.0,
+    "status": "pending_review",
+    "mc": {
+      "draws": 200,
+      "top_n": 10,
+      "rank_p50": 10,
+      "survival": 0.54,
+      "score_p10": 9.8,
+      "score_p50": 11.0,
+      "score_p90": 13.8,
+      "top_n_rate": 0.32
+    },
+    "evidence": [
+      {
+        "sensor": "sentinel-3",
+        "kind": "frp_hotspot",
+        "t": "2026-11-10T00:00:00+00:00",
+        "conf": 0.49,
+        "mag": 14.4,
+        "unit": "MW",
+        "unc": 1000.0,
+        "scene": "S3B_SL_2_FRP_20261110T0000"
+      }
+    ]
+  }
+]

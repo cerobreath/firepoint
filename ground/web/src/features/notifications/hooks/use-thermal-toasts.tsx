@@ -1,0 +1,109 @@
+import { type QueryClient, useQueryClient } from "@tanstack/react-query"
+import { useCallback, useEffect, useRef } from "react"
+import { useNavigate } from "react-router"
+import { toast } from "sonner"
+
+import { paths } from "@/config/paths"
+import { candidateKeys } from "@/lib/api/candidates/keys"
+import {
+  isDecisionActive,
+  subscribeDecisionActivity,
+} from "@/lib/decision-activity"
+import { useStreamEvent } from "@/lib/live-stream"
+import type {
+  Candidate,
+  CandidateCollection,
+  CandidateDetail,
+} from "@/types/api"
+
+import { type ThermalNotice, ThermalToast } from "../components/thermal-toast"
+import { deviceOfSource } from "../utils/notification-format"
+
+export const NOTIFICATION_TOASTER_ID = "notifications"
+export const MAX_VISIBLE_TOASTS = 4
+export const TOAST_DURATION_MS = 10_000
+
+type CachedCandidates = CandidateCollection | CandidateDetail
+
+const candidatesIn = (data: CachedCandidates | undefined): Candidate[] => {
+  if (!data) return []
+  return "features" in data ? data.features : [data]
+}
+
+export const candidateWithEvidence = (
+  queryClient: QueryClient,
+  evidenceId: string
+) =>
+  queryClient
+    .getQueriesData<CachedCandidates>({ queryKey: candidateKeys.all })
+    .flatMap(([, data]) => candidatesIn(data))
+    .find((candidate) =>
+      candidate.properties.evidence.some(
+        (evidence) => evidence.evidence_id === evidenceId
+      )
+    )
+
+export function useThermalToasts() {
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const deferred = useRef<ThermalNotice[]>([])
+  const visible = useRef<string[]>([])
+
+  const forget = useCallback((evidenceId: string) => {
+    visible.current = visible.current.filter((id) => id !== evidenceId)
+  }, [])
+
+  const show = useCallback(
+    (notice: ThermalNotice) => {
+      toast.dismiss(notice.evidenceId)
+      const candidate = candidateWithEvidence(queryClient, notice.evidenceId)
+      navigate(paths.dashboard.getHref({ candidate: candidate?.id }))
+    },
+    [navigate, queryClient]
+  )
+
+  const present = useCallback(
+    (notice: ThermalNotice) => {
+      visible.current = [...visible.current, notice.evidenceId]
+      while (visible.current.length > MAX_VISIBLE_TOASTS) {
+        const [oldest, ...rest] = visible.current
+        visible.current = rest
+        toast.dismiss(oldest)
+      }
+      toast.custom(
+        () => <ThermalToast notice={notice} onShow={() => show(notice)} />,
+        {
+          id: notice.evidenceId,
+          toasterId: NOTIFICATION_TOASTER_ID,
+          duration: TOAST_DURATION_MS,
+          unstyled: true,
+          onDismiss: () => forget(notice.evidenceId),
+          onAutoClose: () => forget(notice.evidenceId),
+        }
+      )
+    },
+    [forget, show]
+  )
+
+  useStreamEvent("evidence.ingested", (payload) => {
+    if (payload.sensor !== "thermal-ground" || !payload.evidence_id) return
+    const notice: ThermalNotice = {
+      evidenceId: payload.evidence_id,
+      device: deviceOfSource(payload.source),
+      receivedAt: Date.now(),
+    }
+    if (isDecisionActive()) deferred.current.push(notice)
+    else present(notice)
+  })
+
+  useEffect(
+    () =>
+      subscribeDecisionActivity(() => {
+        if (isDecisionActive() || deferred.current.length === 0) return
+        const queued = deferred.current
+        deferred.current = []
+        queued.forEach(present)
+      }),
+    [present]
+  )
+}

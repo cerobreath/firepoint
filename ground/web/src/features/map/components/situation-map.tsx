@@ -1,124 +1,84 @@
-import type { FeatureCollection, Geometry } from "geojson"
 import * as maplibregl from "maplibre-gl"
-import type {
-  GeoJSONSource,
-  MapLayerMouseEvent,
-  StyleSpecification,
-} from "maplibre-gl"
+import type { GeoJSONSource, MapMouseEvent } from "maplibre-gl"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 
-import { Card, CardContent } from "@/components/ui/card"
-import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
-import type { CandidateCollection, Surface } from "@/types/api"
+import { useAppTheme } from "@/hooks/use-app-theme"
+import { useShouldReduceMotion } from "@/hooks/use-should-reduce-motion"
+import { storeMapViewport } from "@/lib/map-viewport"
+import { DURATION } from "@/lib/motion"
+import type { Candidate, Surface } from "@/types/api"
+import type { CoordinateFormat } from "@/utils/coordinates"
+
+import { useNewDetectionPulse } from "../hooks/use-new-detection-pulse"
 import {
-  pct,
-  SENSOR_LABEL,
-  SENSOR_NAME,
-  SENSOR_SWATCH,
-  SENSOR_TOKEN,
-} from "@/utils/format"
-import { themeColor } from "@/utils/theme-color"
+  heatFeatures,
+  resolutionForZoom,
+  surfaceCells,
+} from "../utils/h3-aggregation"
+import {
+  BASEMAP_ATTRIBUTION,
+  type Basemap,
+  baseLayer,
+  basemapSource,
+  dimColor,
+  HEAT_PAINT,
+  heatPalette,
+  initialStyle,
+  LAYER,
+  SOURCE,
+  WORLD_POLYGON,
+} from "../utils/map-style"
+import { mergeMarkers, type ProjectedMarker } from "../utils/marker-merge"
+import { scaleBarFor } from "../utils/scale-bar"
+
+import { MapLayerControl } from "./map-layer-control"
+import { MapLegend } from "./map-legend"
+import { MapMarker } from "./map-marker"
+import { MapStatusBar } from "./map-status-bar"
+import { MapZoomRail } from "./map-zoom-rail"
 
 maplibregl.setWorkerUrl(workerUrl)
 
-type Basemap = "s2" | "osm"
+const INITIAL_CENTER: [number, number] = [30.6, 50.3]
+const INITIAL_ZOOM = 8.7
+const FIT_MAX_ZOOM = 12
+const LOCATE_MIN_ZOOM = 12
+const FIT_PADDING = { top: 64, right: 64, bottom: 48, left: 48 }
+const VISIBLE_MARGIN_PX = 64
+const EASE_MS = DURATION.page * 1000
+const ZOOM_MS = DURATION.panel * 1000
 
-const BASEMAPS: Record<
-  Basemap,
-  { tiles: string[]; maxzoom: number; attribution: string }
-> = {
-  s2: {
-    tiles: [
-      "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2023_3857/default/g/{z}/{y}/{x}.jpg",
-    ],
-    maxzoom: 15,
-    attribution:
-      'Sentinel-2 cloudless 2023 by <a href="https://s2maps.eu">EOX</a> (contains modified Copernicus Sentinel data 2023)',
-  },
-  osm: {
-    tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
-    maxzoom: 19,
-    attribution:
-      '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-  },
+type MapView = {
+  zoom: number
+  lng: number
+  lat: number
+  width: number
+  height: number
 }
 
-const BASE_PAINT = { "raster-fade-duration": 150 }
+type Position = { lng: number; lat: number }
 
-const palette = () => ({
-  sensor: [
-    "match",
-    ["get", "sensor"],
-    ...Object.entries(SENSOR_TOKEN).flatMap(([k, v]) => [k, themeColor(v)]),
-    themeColor("--muted-foreground"),
-  ] as unknown as string,
-  surface: [
-    "interpolate",
-    ["linear"],
-    ["get", "p"],
-    ...[0.01, 0.05, 0.15, 0.35, 0.7].flatMap((stop, i) => [
-      stop,
-      themeColor(`--heat-${i + 1}`),
-    ]),
-  ] as unknown as string,
-  markerFill: themeColor("--background", 0.85),
-  status: [
-    "match",
-    ["get", "status"],
-    "confirmed",
-    themeColor("--chart-2"),
-    "rejected",
-    themeColor("--destructive"),
-    themeColor("--foreground"),
-  ] as unknown as string,
-  selected: themeColor("--primary"),
-  text: themeColor("--foreground"),
-  halo: themeColor("--background"),
-})
+const viewOf = (map: maplibregl.Map): MapView => {
+  const center = map.getCenter()
+  const container = map.getContainer()
+  return {
+    zoom: map.getZoom(),
+    lng: center.lng,
+    lat: center.lat,
+    width: container.clientWidth,
+    height: container.clientHeight,
+  }
+}
 
-const style = (b: Basemap): StyleSpecification => ({
-  version: 8,
-  glyphs: "https://demotiles.maplibre.org/font/{fontstack}/{range}.pbf",
-  sources: { base: { type: "raster", tileSize: 256, ...BASEMAPS[b] } },
-  layers: [{ id: "base", type: "raster", source: "base", paint: BASE_PAINT }],
-})
-
-const evidenceFc = (c: CandidateCollection | undefined): FeatureCollection => ({
-  type: "FeatureCollection",
-  features: (c?.features ?? []).flatMap((f) =>
-    f.properties.evidence
-      .filter((e) => e.geometry)
-      .map((e) => ({
-        type: "Feature" as const,
-        geometry: e.geometry as unknown as Geometry,
-        properties: { sensor: e.sensor },
-      }))
-  ),
-})
-
-const candidateFc = (
-  c: CandidateCollection | undefined,
-  selected: string | null
-): FeatureCollection => ({
-  type: "FeatureCollection",
-  features: (c?.features ?? []).map((f) => ({
-    type: "Feature" as const,
-    geometry: { type: "Point" as const, coordinates: f.properties.centroid },
-    properties: {
-      key: f.id,
-      rank: f.properties.rank,
-      score: f.properties.score,
-      status: f.properties.status,
-      selected: f.id === selected ? 1 : 0,
-    },
-  })),
-})
+const isComfortablyVisible = (point: { x: number; y: number }, view: MapView) =>
+  point.x >= VISIBLE_MARGIN_PX &&
+  point.y >= VISIBLE_MARGIN_PX &&
+  point.x <= view.width - VISIBLE_MARGIN_PX &&
+  point.y <= view.height - VISIBLE_MARGIN_PX
 
 type SituationMapProps = {
-  candidates: CandidateCollection | undefined
+  candidates: Candidate[] | undefined
   surface: Surface | undefined
   selectedKey: string | null
   onSelect: (candidateKey: string) => void
@@ -131,307 +91,259 @@ export function SituationMap({
   onSelect,
 }: SituationMapProps) {
   const container = useRef<HTMLDivElement>(null)
-  const map = useRef<maplibregl.Map | null>(null)
   const fitted = useRef(false)
-  const onSelectRef = useRef(onSelect)
-  const [ready, setReady] = useState(false)
-  const [basemap, setBasemap] = useState<Basemap>("s2")
-  const [showSurface, setShowSurface] = useState(true)
-
-  useEffect(() => {
-    onSelectRef.current = onSelect
-  }, [onSelect])
+  const shownBasemap = useRef<Basemap>("satellite")
+  const [map, setMap] = useState<maplibregl.Map | null>(null)
+  const [view, setView] = useState<MapView | null>(null)
+  const [heatResolution, setHeatResolution] = useState(() =>
+    resolutionForZoom(INITIAL_ZOOM, INITIAL_CENTER[1])
+  )
+  const [cursor, setCursor] = useState<Position | null>(null)
+  const [basemap, setBasemap] = useState<Basemap>("satellite")
+  const [showHeat, setShowHeat] = useState(true)
+  const [legendVisible, setLegendVisible] = useState(true)
+  const [format, setFormat] = useState<CoordinateFormat>("DD")
+  const reduceMotion = useShouldReduceMotion()
+  const { theme } = useAppTheme()
+  const { pulsing, finishPulse } = useNewDetectionPulse()
 
   useEffect(() => {
     if (!container.current) return
-    const m = new maplibregl.Map({
+    const instance = new maplibregl.Map({
       container: container.current,
-      style: style("s2"),
-      center: [30.68, 49.74],
-      zoom: 11,
-      attributionControl: { compact: true },
+      style: initialStyle("satellite"),
+      center: INITIAL_CENTER,
+      zoom: INITIAL_ZOOM,
+      attributionControl: false,
     })
-    m.addControl(
-      new maplibregl.NavigationControl({ showCompass: false }),
-      "top-right"
-    )
-    m.addControl(
-      new maplibregl.ScaleControl({ unit: "metric" }),
-      "bottom-right"
-    )
-    map.current = m
-    const popup = new maplibregl.Popup({
-      closeButton: false,
-      closeOnClick: false,
-      offset: 8,
-    })
-
-    m.on("style.load", () => {
-      const c = palette()
-      const empty: FeatureCollection = {
-        type: "FeatureCollection",
-        features: [],
-      }
-      m.addSource("surface", { type: "geojson", data: empty })
-      m.addSource("evidence", { type: "geojson", data: empty })
-      m.addSource("candidates", { type: "geojson", data: empty })
-      m.addLayer({
-        id: "surface-fill",
+    let frame = 0
+    const syncView = () => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => setView(viewOf(instance)))
+    }
+    const syncResolution = () => {
+      const current = viewOf(instance)
+      setHeatResolution(resolutionForZoom(current.zoom, current.lat))
+    }
+    instance.on("style.load", () => {
+      instance.addSource(SOURCE.dim, { type: "geojson", data: WORLD_POLYGON })
+      instance.addLayer({
+        id: LAYER.dim,
         type: "fill",
-        source: "surface",
-        paint: {
-          "fill-color": c.surface,
-          "fill-opacity": [
-            "interpolate",
-            ["linear"],
-            ["get", "p"],
-            0.01,
-            0.3,
-            0.15,
-            0.55,
-            0.7,
-            0.75,
-          ],
-          "fill-outline-color": c.halo,
-        },
+        source: SOURCE.dim,
+        paint: { "fill-color": dimColor() },
       })
-      m.addLayer({
-        id: "evidence-fill",
+      instance.addSource(SOURCE.heat, {
+        type: "geojson",
+        data: { type: "FeatureCollection", features: [] },
+      })
+      instance.addLayer({
+        id: LAYER.heat,
         type: "fill",
-        source: "evidence",
-        filter: ["!=", ["geometry-type"], "Point"],
-        paint: { "fill-color": c.sensor, "fill-opacity": 0.28 },
+        source: SOURCE.heat,
+        paint: HEAT_PAINT,
       })
-      m.addLayer({
-        id: "evidence-line",
-        type: "line",
-        source: "evidence",
-        filter: ["!=", ["geometry-type"], "Point"],
-        paint: { "line-color": c.sensor, "line-width": 1 },
-      })
-      m.addLayer({
-        id: "evidence-pt",
-        type: "circle",
-        source: "evidence",
-        filter: ["==", ["geometry-type"], "Point"],
-        paint: {
-          "circle-color": c.sensor,
-          "circle-radius": 4,
-          "circle-stroke-color": c.halo,
-          "circle-stroke-width": 1.5,
-        },
-      })
-      m.addLayer({
-        id: "candidates",
-        type: "circle",
-        source: "candidates",
-        paint: {
-          "circle-radius": [
-            "interpolate",
-            ["linear"],
-            ["get", "score"],
-            0,
-            8,
-            100,
-            15,
-          ],
-          "circle-color": c.markerFill,
-          "circle-stroke-color": [
-            "case",
-            ["==", ["get", "selected"], 1],
-            c.selected,
-            c.status,
-          ],
-          "circle-stroke-width": [
-            "case",
-            ["==", ["get", "selected"], 1],
-            3,
-            1.5,
-          ],
-        },
-      })
-      m.addLayer({
-        id: "candidate-rank",
-        type: "symbol",
-        source: "candidates",
-        layout: {
-          "text-field": ["to-string", ["get", "rank"]],
-          "text-font": ["Open Sans Semibold"],
-          "text-size": 11,
-          "text-allow-overlap": true,
-        },
-        paint: { "text-color": c.text },
-      })
-      setReady(true)
+      setMap(instance)
+      setView(viewOf(instance))
+      syncResolution()
     })
-    m.on("click", "candidates", (e: MapLayerMouseEvent) => {
-      const key = e.features?.[0]?.properties?.key
-      if (typeof key === "string") onSelectRef.current(key)
+    instance.on("move", syncView)
+    instance.on("resize", syncView)
+    instance.on("zoomend", syncResolution)
+    instance.on("moveend", () => {
+      const bounds = instance.getBounds()
+      storeMapViewport([
+        bounds.getWest(),
+        bounds.getSouth(),
+        bounds.getEast(),
+        bounds.getNorth(),
+      ])
     })
-    m.on(
-      "mouseenter",
-      "candidates",
-      () => (m.getCanvas().style.cursor = "pointer")
+    instance.on("mousemove", (event: MapMouseEvent) =>
+      setCursor({ lng: event.lngLat.lng, lat: event.lngLat.lat })
     )
-    m.on("mouseleave", "candidates", () => (m.getCanvas().style.cursor = ""))
-    m.on("mousemove", "surface-fill", (e: MapLayerMouseEvent) => {
-      const f = e.features?.[0]
-      if (!f) return
-      const per =
-        typeof f.properties.per_sensor === "string"
-          ? JSON.parse(f.properties.per_sensor)
-          : f.properties.per_sensor
-      const rows = Object.entries(per as Record<string, number>)
-        .map(
-          ([k, v]) =>
-            `${SENSOR_LABEL[k as keyof typeof SENSOR_LABEL] ?? k} ${pct(v, 1)}`
-        )
-        .join(" · ")
-      popup
-        .setLngLat(e.lngLat)
-        .setHTML(
-          `<div class="font-medium">P = ${pct(Number(f.properties.p), 1)}</div><div class="text-muted-foreground">${rows}</div>`
-        )
-        .addTo(m)
-    })
-    m.on("mouseleave", "surface-fill", () => popup.remove())
+    instance.on("mouseout", () => setCursor(null))
+    const resizeObserver = new ResizeObserver(() => instance.resize())
+    resizeObserver.observe(container.current)
     return () => {
-      popup.remove()
-      m.remove()
-      map.current = null
+      resizeObserver.disconnect()
+      cancelAnimationFrame(frame)
+      instance.remove()
+      setMap(null)
     }
   }, [])
 
   useEffect(() => {
-    const m = map.current
-    if (!m || !ready) return
-    ;(m.getSource("evidence") as GeoJSONSource).setData(evidenceFc(candidates))
-    ;(m.getSource("candidates") as GeoJSONSource).setData(
-      candidateFc(candidates, selectedKey)
+    if (!map) return
+    const frame = requestAnimationFrame(() =>
+      map.setPaintProperty(LAYER.dim, "fill-color", dimColor())
     )
-    if (!fitted.current && candidates?.features.length) {
-      fitted.current = true
-      const b = new maplibregl.LngLatBounds()
-      candidates.features
-        .slice(0, 20)
-        .forEach((f) => b.extend(f.properties.centroid))
-      m.fitBounds(b, { padding: 80, maxZoom: 14, duration: 0 })
-    }
-  }, [candidates, selectedKey, ready])
+    return () => cancelAnimationFrame(frame)
+  }, [map, theme])
 
   useEffect(() => {
-    const m = map.current
-    if (!m || !ready) return
-    ;(m.getSource("surface") as GeoJSONSource).setData(
-      (surface ?? {
-        type: "FeatureCollection",
-        features: [],
-      }) as unknown as FeatureCollection
-    )
-  }, [surface, ready])
+    if (!map) return
+    const palette = heatPalette()
+    const collection = heatFeatures(surfaceCells(surface), heatResolution)
+    const source = map.getSource<GeoJSONSource>(SOURCE.heat)
+    source?.setData({
+      ...collection,
+      features: collection.features.map((feature) => ({
+        ...feature,
+        properties: {
+          ...feature.properties,
+          ...palette.get(feature.properties.heatClass),
+        },
+      })),
+    })
+  }, [map, surface, heatResolution])
 
   useEffect(() => {
-    const m = map.current
-    if (!m || !ready) return
-    m.setLayoutProperty(
-      "surface-fill",
+    if (!map) return
+    map.setLayoutProperty(
+      LAYER.heat,
       "visibility",
-      showSurface ? "visible" : "none"
+      showHeat ? "visible" : "none"
     )
-  }, [showSurface, ready])
+  }, [map, showHeat])
 
   useEffect(() => {
-    const m = map.current
-    if (!m || !ready) return
-    const src = m.getSource("base")
-    if (src) {
-      m.removeLayer("base")
-      m.removeSource("base")
-    }
-    m.addSource("base", { type: "raster", tileSize: 256, ...BASEMAPS[basemap] })
-    m.addLayer(
-      { id: "base", type: "raster", source: "base", paint: BASE_PAINT },
-      "surface-fill"
-    )
-  }, [basemap, ready])
+    if (!map || shownBasemap.current === basemap) return
+    shownBasemap.current = basemap
+    map.removeLayer(LAYER.base)
+    map.removeSource(SOURCE.base)
+    map.addSource(SOURCE.base, basemapSource(basemap))
+    map.addLayer(baseLayer(), LAYER.dim)
+  }, [map, basemap])
 
-  const candidatesRef = useRef(candidates)
   useEffect(() => {
-    candidatesRef.current = candidates
-  }, [candidates])
+    if (!map || fitted.current || !candidates?.length) return
+    fitted.current = true
+    const bounds = new maplibregl.LngLatBounds()
+    candidates.forEach((candidate) =>
+      bounds.extend(candidate.properties.centroid)
+    )
+    map.fitBounds(bounds, {
+      padding: FIT_PADDING,
+      maxZoom: FIT_MAX_ZOOM,
+      duration: 0,
+    })
+  }, [map, candidates])
+
+  const selected = candidates?.find((candidate) => candidate.id === selectedKey)
+  const selectedCentroid = selected?.properties.centroid
+
   useEffect(() => {
-    const m = map.current
-    const f = candidatesRef.current?.features.find((x) => x.id === selectedKey)
-    if (m && f)
-      m.flyTo({
-        center: f.properties.centroid,
-        zoom: Math.max(m.getZoom(), 14),
-        speed: 1.4,
-      })
-  }, [selectedKey])
+    if (!map || !selectedCentroid || !fitted.current) return
+    const current = viewOf(map)
+    if (isComfortablyVisible(map.project(selectedCentroid), current)) return
+    map.easeTo({
+      center: selectedCentroid,
+      duration: reduceMotion ? 0 : EASE_MS,
+    })
+  }, [map, selectedCentroid, reduceMotion])
+
+  const clusters = useMemo(() => {
+    if (!map || !view || !candidates) return []
+    const projected: ProjectedMarker[] = candidates.map((candidate) => {
+      const point = map.project(candidate.properties.centroid)
+      return {
+        key: candidate.id,
+        rank: candidate.properties.rank,
+        score: candidate.properties.score,
+        status: candidate.properties.status,
+        x: point.x,
+        y: point.y,
+      }
+    })
+    return mergeMarkers(projected, selectedKey)
+  }, [map, view, candidates, selectedKey])
+
+  const zoomBy = (direction: 1 | -1) => {
+    const options = { duration: reduceMotion ? 0 : ZOOM_MS }
+    if (direction === 1) map?.zoomIn(options)
+    else map?.zoomOut(options)
+  }
+
+  const locateSelected = () => {
+    if (!map || !selectedCentroid) return
+    map.easeTo({
+      center: selectedCentroid,
+      zoom: Math.max(map.getZoom(), LOCATE_MIN_ZOOM),
+      duration: reduceMotion ? 0 : EASE_MS,
+    })
+  }
+
+  const scale = scaleBarFor(
+    view?.zoom ?? INITIAL_ZOOM,
+    view?.lat ?? INITIAL_CENTER[1]
+  )
+  const position = cursor ?? (view ? { lng: view.lng, lat: view.lat } : null)
 
   return (
-    <div className="relative h-full min-h-80 w-full">
+    <div className="relative size-full overflow-hidden bg-surface-0">
+      <div ref={container} className="size-full" aria-label="Situation map" />
       <div
-        ref={container}
-        className="size-full"
-        aria-label="Situation map"
-      />
-      <Card size="sm" className="absolute top-3 left-3 gap-2 py-2">
-        <CardContent className="flex items-center gap-3 px-3">
-          <ToggleGroup
-            type="single"
-            size="sm"
-            variant="outline"
-            value={basemap}
-            onValueChange={(v) => v && setBasemap(v as Basemap)}
-            aria-label="Basemap"
-          >
-            <ToggleGroupItem value="s2">Sentinel-2</ToggleGroupItem>
-            <ToggleGroupItem value="osm">Streets</ToggleGroupItem>
-          </ToggleGroup>
-          <div className="flex items-center gap-2">
-            <Switch
-              id="surface-toggle"
-              checked={showSurface}
-              onCheckedChange={setShowSurface}
-            />
-            <Label htmlFor="surface-toggle">Probability</Label>
+        aria-label="Detections on the map"
+        className="pointer-events-none absolute inset-x-0 top-0 bottom-7 overflow-hidden"
+      >
+        {clusters.map((cluster) => (
+          <MapMarker
+            key={cluster.lead.key}
+            cluster={cluster}
+            x={cluster.lead.x}
+            y={cluster.lead.y}
+            containerWidth={view?.width ?? 0}
+            selected={cluster.members.some(
+              (member) => member.key === selectedKey
+            )}
+            pulsing={cluster.members.some((member) => pulsing.has(member.key))}
+            onSelect={onSelect}
+            onPulseEnd={() =>
+              cluster.members.forEach((member) => finishPulse(member.key))
+            }
+          />
+        ))}
+      </div>
+      <div className="absolute top-4 left-4">
+        <MapLayerControl
+          basemap={basemap}
+          onBasemapChange={setBasemap}
+          showHeat={showHeat}
+          onShowHeatChange={setShowHeat}
+        />
+      </div>
+      <div className="absolute top-4 right-4">
+        <MapZoomRail
+          onZoomIn={() => zoomBy(1)}
+          onZoomOut={() => zoomBy(-1)}
+          onLocate={locateSelected}
+          canLocate={!!selectedCentroid}
+          legendVisible={legendVisible}
+          onLegendVisibleChange={setLegendVisible}
+        />
+      </div>
+      <div
+        data-testid="map-bottom-right"
+        className="pointer-events-none absolute right-4 bottom-7 left-4 flex flex-col items-end gap-2"
+      >
+        {legendVisible && (
+          <div className="pointer-events-auto">
+            <MapLegend resolution={heatResolution} showHeat={showHeat} />
           </div>
-        </CardContent>
-      </Card>
-      <Card size="sm" className="absolute bottom-8 left-3 w-64 gap-2 py-2">
-        <CardContent className="flex flex-col gap-2 px-3 text-xs text-muted-foreground">
-          {showSurface && (
-            <div className="flex flex-col gap-1">
-              <span className="text-foreground">
-                P(event in cell)
-                {surface?.meta.cell_area_m2
-                  ? ` · cell ${(surface.meta.cell_area_m2 / 1e4).toFixed(1)} ha · H3 r${surface.meta.res}`
-                  : ""}
-              </span>
-              <div className="h-2 rounded-full bg-[linear-gradient(90deg,var(--heat-1),var(--heat-2),var(--heat-3),var(--heat-4),var(--heat-5))]" />
-              <div className="flex justify-between tabular-nums">
-                <span>1%</span>
-                <span>5%</span>
-                <span>15%</span>
-                <span>35%</span>
-                <span>70%+</span>
-              </div>
-            </div>
-          )}
-          <div className="flex flex-wrap gap-x-3 gap-y-1">
-            {Object.entries(SENSOR_NAME).map(([k, name]) => (
-              <span key={k} className="flex items-center gap-1">
-                <span
-                  className={`size-2.5 rounded-sm ${SENSOR_SWATCH[k as keyof typeof SENSOR_SWATCH]}`}
-                />
-                {name}
-              </span>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+        )}
+        <p className="h-[18px] max-w-full truncate bg-surface-0 px-1.5 py-0.5 text-[13px] leading-[14px] text-text-2">
+          {BASEMAP_ATTRIBUTION[basemap]}
+        </p>
+      </div>
+      <div className="absolute inset-x-0 bottom-0">
+        <MapStatusBar
+          position={position}
+          format={format}
+          onFormatChange={setFormat}
+          scale={scale}
+        />
+      </div>
     </div>
   )
 }

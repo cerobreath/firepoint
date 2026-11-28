@@ -31,8 +31,9 @@ export function createMaplibreMock() {
     removeSource(id: string) {
       this.sources.delete(id)
     }
-    addLayer(l: { id: string }) {
+    addLayer(l: { id: string }, ...rest: unknown[]) {
       this.layers.add(l.id)
+      mapCalls.push({ method: "addLayer", args: [l.id, ...rest] })
     }
     removeLayer(id: string) {
       this.layers.delete(id)
@@ -55,6 +56,28 @@ export function createMaplibreMock() {
     getZoom() {
       return 11
     }
+    getCenter() {
+      return { lng: 30.6, lat: 50.3 }
+    }
+    getContainer() {
+      return { clientWidth: 720, clientHeight: 852 }
+    }
+    project([lng, lat]: [number, number]) {
+      return { x: (lng - 29.8) * 600, y: (50.7 - lat) * 900 }
+    }
+    setPaintProperty(...args: unknown[]) {
+      mapCalls.push({ method: "setPaintProperty", args })
+    }
+    easeTo(...args: unknown[]) {
+      mapCalls.push({ method: "easeTo", args })
+    }
+    zoomIn(...args: unknown[]) {
+      mapCalls.push({ method: "zoomIn", args })
+    }
+    zoomOut(...args: unknown[]) {
+      mapCalls.push({ method: "zoomOut", args })
+    }
+    resize() {}
     remove() {}
   }
   class Noop {

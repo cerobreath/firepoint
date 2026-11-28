@@ -20,6 +20,7 @@ from firepoint_eo.contract import Evidence, EvidenceKind, Sensor
 from . import __version__
 from .config import EdgeConfig
 from .detector import ThermalDetector
+from .heartbeat import HeartbeatSender
 from .locate import Locator, Placement
 from .pose import MavlinkPoseSource, PoseBuffer, PoseLog, load_pose_log
 from .store import Outbox
@@ -199,6 +200,7 @@ class EdgeNode:
         (cfg.data_dir / "crops").mkdir(parents=True, exist_ok=True)
         self.outbox = Outbox(cfg.data_dir / "outbox.sqlite")
         self.syncer = Syncer(self.outbox, cfg.server, cfg.device_id, cfg.token)
+        self.heartbeat = HeartbeatSender(self.status, cfg.server, cfg.device_id, cfg.token)
         self.lat = deque(maxlen=200)
         self.frames = 0
         self.processed = 0
@@ -252,6 +254,7 @@ class EdgeNode:
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: self.stop.set())
         self.syncer.start()
+        self.heartbeat.start()
         self.start_pose_source()
         http = ThreadingHTTPServer((self.cfg.http_bind, self.cfg.http_port), self._handler())
         threading.Thread(target=http.serve_forever, daemon=True, name="http").start()
@@ -276,6 +279,7 @@ class EdgeNode:
                     self.fps = (len(fps_win) - 1) / (fps_win[-1] - fps_win[0])
         finally:
             self.syncer.stop()
+            self.heartbeat.stop()
             if self.pose_src is not None:
                 self.pose_src.stop_evt.set()
             if self.pose_log is not None:
@@ -549,6 +553,7 @@ class EdgeNode:
             "queue": q,
             "link": self._link(),
             "sync": self.syncer.state,
+            "heartbeat": self.heartbeat.state,
             "site": {"lat": self.cfg.site.lat, "lon": self.cfg.site.lon, "uncertainty_m": self.cfg.site.uncertainty_m, "source": self.cfg.site.source},
             "platform": self.cfg.platform.kind,
             "placements": dict(self.locator.counts),

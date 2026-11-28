@@ -4,6 +4,10 @@ services:
   api:
     deploy:
       replicas: 1
+    environment:
+      FP_PUBLIC_ORIGIN: http://localhost:5173
+      FP_DEV_INSECURE_COOKIES: "true"
+      FP_ENTRA_MOCK: "true"
 
   web:
     image: node:24-slim

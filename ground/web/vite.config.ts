@@ -17,8 +17,9 @@ export default defineConfig({
   optimizeDeps: { exclude: ["maplibre-gl"] },
   server: {
     proxy: {
-      "/api": { target: api, changeOrigin: true },
+      "/api": { target: api, changeOrigin: false, xfwd: true },
       "/healthz": api,
+      "/readyz": api,
     },
   },
   build: {

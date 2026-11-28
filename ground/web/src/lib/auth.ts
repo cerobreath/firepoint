@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react"
 
 const KEY = "fp_operator_token"
-const listeners = new Set<() => void>()
+const tokenListeners = new Set<() => void>()
+const unauthorizedListeners = new Set<() => void>()
 
 const read = (): string | null => {
   try {
@@ -15,20 +16,35 @@ let current = typeof window === "undefined" ? null : read()
 
 export const getOperatorToken = () => current
 
-export const setOperatorToken = (token: string | null) => {
-  current = token
+const persist = (token: string | null) => {
   try {
     if (token) window.localStorage.setItem(KEY, token)
     else window.localStorage.removeItem(KEY)
   } catch {
+    return
   }
-  listeners.forEach((l) => l())
 }
 
-const subscribe = (l: () => void) => {
-  listeners.add(l)
-  return () => listeners.delete(l)
+export const setOperatorToken = (token: string | null) => {
+  current = token
+  persist(token)
+  tokenListeners.forEach((l) => l())
+}
+
+const subscribeToken = (l: () => void) => {
+  tokenListeners.add(l)
+  return () => tokenListeners.delete(l)
 }
 
 export const useOperatorToken = () =>
-  useSyncExternalStore(subscribe, getOperatorToken, () => null)
+  useSyncExternalStore(subscribeToken, getOperatorToken, () => null)
+
+export const onUnauthorized = (l: () => void) => {
+  unauthorizedListeners.add(l)
+  return () => {
+    unauthorizedListeners.delete(l)
+  }
+}
+
+export const reportUnauthorized = () =>
+  unauthorizedListeners.forEach((l) => l())

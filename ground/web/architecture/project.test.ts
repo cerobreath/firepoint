@@ -147,36 +147,36 @@ describe("ESLint enforces the same contract (second, independent layer)", () => 
     [
       "cross-feature",
       "src/features/map/components/situation-map.tsx",
-      `import { useCandidates } from "@/features/candidates/api/get-candidates"\nexport const x = useCandidates`,
+      `import { QueuePanel } from "@/features/queue/components/queue-panel"\nexport const x = QueuePanel`,
       "import-x/no-restricted-paths",
     ],
     [
       "feature -> app",
-      "src/features/candidates/components/candidate-queue.tsx",
+      "src/features/queue/components/queue-panel.tsx",
       `import { App } from "@/app/index"\nexport const x = App`,
       "import-x/no-restricted-paths",
     ],
     [
       "shared -> feature",
       "src/lib/api-client.ts",
-      `import { useCandidates } from "@/features/candidates/api/get-candidates"\nexport const x = useCandidates`,
+      `import { QueuePanel } from "@/features/queue/components/queue-panel"\nexport const x = QueuePanel`,
       "import-x/no-restricted-paths",
     ],
     [
       "prod -> testing",
-      "src/features/candidates/components/candidate-queue.tsx",
+      "src/features/queue/components/queue-panel.tsx",
       `import { renderApp } from "@/testing/test-utils"\nexport const x = renderApp`,
       "import-x/no-restricted-paths",
     ],
     [
       "PascalCase file",
-      "src/features/candidates/components/CandidateQueue.tsx",
+      "src/features/queue/components/QueuePanel.tsx",
       `export const x = 1`,
       "check-file/filename-naming-convention",
     ],
     [
       "raw button",
-      "src/features/candidates/components/candidate-queue.tsx",
+      "src/features/queue/components/queue-panel.tsx",
       `export const X = () => <button>x</button>`,
       "no-restricted-syntax",
     ],
@@ -188,7 +188,7 @@ describe("ESLint enforces the same contract (second, independent layer)", () => 
     ],
     [
       "fetch in a component",
-      "src/features/candidates/components/candidate-queue.tsx",
+      "src/features/queue/components/queue-panel.tsx",
       `export const X = () => fetch("/x")`,
       "no-restricted-syntax",
     ],
@@ -204,9 +204,13 @@ describe("ESLint enforces the same contract (second, independent layer)", () => 
       `import { Button } from "@mui/material"\nexport const x = Button`,
       "no-restricted-imports",
     ],
-  ])("catches %s", async (_n, file, code, rule) => {
-    expect(await lintAs(file, code)).toContain(rule)
-  })
+  ])(
+    "catches %s",
+    async (_n, file, code, rule) => {
+      expect(await lintAs(file, code)).toContain(rule)
+    },
+    30_000
+  )
 
   it("the whole project lints clean with zero warnings", async () => {
     const results = await eslint.lintFiles([

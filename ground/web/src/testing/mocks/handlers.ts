@@ -1,94 +1,329 @@
 import { http, HttpResponse } from "msw"
 
-import type { Candidate, ReviewStatus } from "@/types/api"
+import type {
+  AuditEntry,
+  Candidate,
+  CandidateDetail,
+  Device,
+  Feed,
+  Readiness,
+  ReviewStatus,
+  Surface,
+  Whoami,
+} from "@/types/api"
 
 import {
-  createCandidate,
-  createDevice,
-  createStats,
-  emptySurface,
-} from "../data-generators"
+  auditHashOf,
+  kyivDevices,
+  kyivFeeds,
+  kyivSeed,
+  kyivSurface,
+} from "./kyiv-fixtures"
+
+export const entraOperator: Whoami = {
+  name: "Olena Kovalenko",
+  email: "operator@example.org",
+  roles: ["reader", "writer"],
+  via: "entra",
+  kind: "operator",
+  can_review: true,
+}
+
+export const entraViewer: Whoami = {
+  name: "Mariia Chornonoh",
+  email: "viewer@example.org",
+  roles: ["reader"],
+  via: "entra",
+  kind: "operator",
+  can_review: false,
+}
+
+export const tokenOperator: Whoami = {
+  name: "operator",
+  email: null,
+  roles: ["reader", "writer"],
+  via: "token",
+  kind: "operator",
+  can_review: true,
+}
+
+export const LOGOUT_URL = "https://login.example.org/logout"
+
+export const READY: Readiness = {
+  ok: true,
+  checks: { postgres: "ok", s3: "ok", nats: "ok" },
+}
+
+const GENESIS_HASH = "0".repeat(64)
+const INGEST_REJECTS = 3
 
 export const db = {
   operatorToken: "test-operator-token-0001",
-  candidates: [] as Candidate[],
+  candidates: [] as CandidateDetail[],
+  audit: [] as AuditEntry[],
+  surface: kyivSurface(),
+  feeds: [] as Feed[],
+  devices: [] as Device[],
+  readiness: READY,
+  session: null as Whoami | null,
+  entra: true,
+  auditBrokenAtSeq: null as number | null,
+  requests: [] as Request[],
 }
 
-export const resetDb = () => {
-  db.candidates = [
-    createCandidate({
-      rank: 1,
-      candidate_key: "11111111-1111-4111-8111-111111111111",
-    }),
-    createCandidate({
-      rank: 2,
-      score: 62.9,
-      confidence: 0.94,
-      sensors: ["sentinel-2", "sentinel-3"],
-      candidate_key: "22222222-2222-4222-8222-222222222222",
-      mc: {
-        draws: 200,
-        survival: 1,
-        top_n: 10,
-        top_n_rate: 0.05,
-        rank_p50: 24,
-      },
-    }),
-  ]
+export type DbSeed = {
+  candidates?: CandidateDetail[]
+  audit?: AuditEntry[]
+  surface?: Surface
+  feeds?: Feed[]
+  devices?: Device[]
+  readiness?: Readiness
+}
+
+export const resetDb = (seed: DbSeed = {}) => {
+  const kyiv = kyivSeed()
+  db.session = null
+  db.entra = true
+  db.auditBrokenAtSeq = null
+  db.requests = []
+  db.candidates = seed.candidates ?? kyiv.candidates
+  db.audit = seed.audit ?? (seed.candidates ? [] : kyiv.audit)
+  db.surface = seed.surface ?? kyivSurface()
+  db.feeds = seed.feeds ?? kyivFeeds()
+  db.devices = seed.devices ?? kyivDevices()
+  db.readiness = seed.readiness ?? READY
 }
 resetDb()
 
-const isOperator = (request: Request) =>
-  request.headers.get("authorization") === `Bearer ${db.operatorToken}`
+const principalOf = (request: Request): Whoami | null => {
+  const auth = request.headers.get("authorization")
+  if (auth) return auth === `Bearer ${db.operatorToken}` ? tokenOperator : null
+  return db.session
+}
+
+const unauthorized = () =>
+  HttpResponse.json({ detail: "not signed in" }, { status: 401 })
+
+const forbidden = () =>
+  HttpResponse.json({ detail: "operator role required" }, { status: 403 })
+
+const notFound = () =>
+  HttpResponse.json({ detail: "candidate not found" }, { status: 404 })
+
+const conflict = (detail: string) =>
+  HttpResponse.json({ detail }, { status: 409 })
+
+const parseBbox = (raw: string | null) => {
+  if (!raw) return null
+  const parts = raw.split(",").map(Number)
+  return parts.length === 4 && parts.every(Number.isFinite) ? parts : null
+}
+
+const inBbox = ([lon, lat]: number[], bbox: number[] | null) =>
+  !bbox ||
+  (lon >= bbox[0] && lat >= bbox[1] && lon <= bbox[2] && lat <= bbox[3])
+
+const asListItem = (candidate: CandidateDetail): Candidate => ({
+  ...candidate,
+  properties: {
+    ...candidate.properties,
+    reviews: undefined,
+    active: undefined,
+    superseded_by: undefined,
+  },
+})
+
+const activeCandidates = () => db.candidates.filter((c) => c.properties.active)
+
+const countBy = (status: ReviewStatus) =>
+  activeCandidates().filter((c) => c.properties.status === status).length
+
+const lastIngest = () =>
+  db.candidates
+    .flatMap((c) => c.properties.evidence.map((e) => e.observed_at))
+    .sort()
+    .at(-1) ?? null
+
+export const findCandidate = (key: string) =>
+  db.candidates.find((c) => c.id === key)
 
 export const handlers = [
   http.get("*/api/v1/candidates", ({ request }) => {
-    const status = new URL(request.url).searchParams.get("status")
-    const features = db.candidates.filter(
-      (c) => !status || c.properties.status === status
-    )
-    return HttpResponse.json({ type: "FeatureCollection", features })
-  }),
-  http.get("*/api/v1/candidates/:key", ({ params }) => {
-    const c = db.candidates.find((x) => x.id === params.key)
-    return c
-      ? HttpResponse.json(c)
-      : HttpResponse.json({ detail: "candidate not found" }, { status: 404 })
-  }),
-  http.post("*/api/v1/candidates/:key/review", async ({ params, request }) => {
-    if (!isOperator(request))
-      return HttpResponse.json(
-        { detail: "operator token required" },
-        { status: 401 }
-      )
-    const body = (await request.json()) as {
-      status: ReviewStatus
-      expected_revision: number
-    }
-    const c = db.candidates.find((x) => x.id === params.key)
-    if (!c) return HttpResponse.json({ detail: "not found" }, { status: 404 })
-    if (c.properties.revision !== body.expected_revision)
-      return HttpResponse.json({ detail: "revision changed" }, { status: 409 })
-    c.properties = {
-      ...c.properties,
-      status: body.status,
-      revision: c.properties.revision + 1,
-    }
+    const url = new URL(request.url)
+    const status = url.searchParams.get("status")
+    const bbox = parseBbox(url.searchParams.get("bbox"))
+    const limit = Number(url.searchParams.get("limit") ?? 200)
+    const features = activeCandidates()
+      .filter((c) => !status || c.properties.status === status)
+      .filter((c) => inBbox(c.properties.centroid, bbox))
+      .sort((a, b) => a.properties.rank - b.properties.rank)
+      .slice(0, limit)
+      .map(asListItem)
     return HttpResponse.json({
-      candidate_key: c.id,
-      status: body.status,
-      revision: c.properties.revision,
-      status_changed_at: new Date().toISOString(),
+      type: "FeatureCollection",
+      schema_version: "1.0",
+      features,
     })
   }),
-  http.get("*/api/v1/surface", () => HttpResponse.json(emptySurface)),
-  http.get("*/api/v1/devices", () => HttpResponse.json([createDevice()])),
-  http.get("*/api/v1/stats", () => HttpResponse.json(createStats())),
-  http.get("*/api/v1/whoami", ({ request }) =>
-    HttpResponse.json(
-      isOperator(request)
-        ? { kind: "operator", name: "operator", can_review: true }
-        : { kind: "anonymous", name: "public", can_review: false }
-    )
+
+  http.get("*/api/v1/candidates/:key", ({ params }) => {
+    const candidate = findCandidate(String(params.key))
+    return candidate ? HttpResponse.json(candidate) : notFound()
+  }),
+
+  http.post("*/api/v1/candidates/:key/review", async ({ params, request }) => {
+    db.requests.push(request.clone())
+    const principal = principalOf(request)
+    if (!principal) return unauthorized()
+    if (!principal.can_review) return forbidden()
+    const body = (await request.json()) as {
+      status: ReviewStatus
+      note: string | null
+      expected_revision: number
+    }
+    const candidate = findCandidate(String(params.key))
+    if (!candidate) return notFound()
+    const props = candidate.properties
+    if (!props.active)
+      return conflict("candidate was merged or retired; reload the queue")
+    if (props.revision !== body.expected_revision)
+      return conflict(
+        `revision is ${props.revision}, expected ${body.expected_revision}: someone changed it`
+      )
+    const at = new Date().toISOString()
+    const fromStatus = props.status
+    props.reviews = [
+      ...props.reviews,
+      {
+        from_status: fromStatus,
+        to_status: body.status,
+        actor: principal.name,
+        note: body.note ?? null,
+        at,
+      },
+    ]
+    props.status = body.status
+    props.status_changed_at = at
+    props.revision += 1
+    const seq = (db.audit.at(-1)?.seq ?? 0) + 1
+    db.audit.push({
+      seq,
+      at,
+      actor: principal.name,
+      from_status: fromStatus,
+      to_status: body.status,
+      candidate_key: candidate.id,
+      candidate_rank: props.rank,
+      note: body.note ?? null,
+      hash: auditHashOf(seq),
+    })
+    return HttpResponse.json({
+      candidate_key: candidate.id,
+      status: props.status,
+      revision: props.revision,
+      status_changed_at: at,
+    })
+  }),
+
+  http.get("*/api/v1/surface", ({ request }) => {
+    const url = new URL(request.url)
+    const minP = Number(url.searchParams.get("min_p") ?? 0.01)
+    const bbox = parseBbox(url.searchParams.get("bbox"))
+    const limit = Number(url.searchParams.get("limit") ?? 20000)
+    const features = db.surface.features
+      .filter((f) => f.properties.p >= minP)
+      .filter((f) => {
+        if (!bbox) return true
+        const ring = (f.geometry as { coordinates?: number[][][] })
+          .coordinates?.[0]
+        return !!ring?.some((point) => inBbox(point, bbox))
+      })
+      .slice(0, limit)
+    return HttpResponse.json({ ...db.surface, features })
+  }),
+
+  http.get("*/api/v1/devices", () => HttpResponse.json(db.devices)),
+
+  http.get("*/readyz", () =>
+    HttpResponse.json(db.readiness, { status: db.readiness.ok ? 200 : 503 })
   ),
+
+  http.get("*/api/v1/feeds", () => HttpResponse.json(db.feeds)),
+
+  http.get("*/api/v1/stats", () =>
+    HttpResponse.json({
+      evidence: db.candidates.reduce(
+        (sum, c) => sum + c.properties.evidence.length,
+        0
+      ),
+      candidates: activeCandidates().length,
+      pending: countBy("pending_review"),
+      confirmed: countBy("confirmed"),
+      rejected: countBy("rejected"),
+      rejects: INGEST_REJECTS,
+      outbox: 0,
+      last_ingest: lastIngest(),
+    })
+  ),
+
+  http.get("*/api/v1/reviews/head", () => {
+    const last = db.audit.at(-1)
+    return HttpResponse.json(
+      last ? { seq: last.seq, hash: last.hash } : { seq: 0, hash: GENESIS_HASH }
+    )
+  }),
+
+  http.get("*/api/v1/reviews/verify", ({ request }) => {
+    const principal = principalOf(request)
+    if (!principal) return unauthorized()
+    if (!principal.can_review) return forbidden()
+    const brokenAt = db.auditBrokenAtSeq
+    return HttpResponse.json({
+      ok: brokenAt === null,
+      checked: brokenAt === null ? db.audit.length : brokenAt - 1,
+      first_bad_seq: brokenAt,
+      anchored: false,
+    })
+  }),
+
+  http.get("*/api/v1/reviews", ({ request }) => {
+    const url = new URL(request.url)
+    const before = Number(url.searchParams.get("before") ?? Infinity)
+    const limit = Number(url.searchParams.get("limit") ?? 100)
+    const actor = url.searchParams.get("actor")
+    const candidate = url.searchParams.get("candidate")
+    const toStatus = url.searchParams.get("to_status")
+    const matching = [...db.audit]
+      .reverse()
+      .filter((e) => e.seq < before)
+      .filter((e) => !actor || e.actor === actor)
+      .filter((e) => !candidate || e.candidate_key === candidate)
+      .filter((e) => !toStatus || e.to_status === toStatus)
+    const items = matching.slice(0, limit).map((entry) => ({
+      ...entry,
+      candidate_rank: findCandidate(entry.candidate_key)?.properties.active
+        ? entry.candidate_rank
+        : null,
+    }))
+    const hasMore = matching.length > limit
+    return HttpResponse.json({
+      items,
+      next_before: hasMore && items.length ? items[items.length - 1].seq : null,
+    })
+  }),
+
+  http.get("*/api/v1/whoami", ({ request }) => {
+    const principal = principalOf(request)
+    return principal ? HttpResponse.json(principal) : unauthorized()
+  }),
+
+  http.get("*/api/v1/auth/config", () =>
+    HttpResponse.json({ entra: db.entra })
+  ),
+
+  http.post("*/api/v1/auth/logout", ({ request }) => {
+    db.requests.push(request.clone())
+    db.session = null
+    return HttpResponse.json({ logout_url: LOGOUT_URL })
+  }),
 ]

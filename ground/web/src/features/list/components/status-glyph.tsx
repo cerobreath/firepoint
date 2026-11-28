@@ -1,0 +1,44 @@
+import type { ReactNode } from "react"
+
+import { cn } from "@/lib/utils"
+import type { ReviewStatus } from "@/types/api"
+
+const SHAPES: Record<ReviewStatus, ReactNode> = {
+  pending_review: (
+    <path
+      d="M7 7A5 5 0 1 1 17 7 5 5 0 1 1 17 17 5 5 0 1 1 7 17 5 5 0 1 1 7 7Z"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.5"
+    />
+  ),
+  confirmed: <path d="M12 2.5 21.5 12 12 21.5 2.5 12Z" fill="currentColor" />,
+  rejected: (
+    <circle
+      cx="12"
+      cy="12"
+      r="8"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="3"
+    />
+  ),
+}
+
+const COLOR: Record<ReviewStatus, string> = {
+  pending_review: "text-status-pending",
+  confirmed: "text-status-confirmed",
+  rejected: "text-status-rejected",
+}
+
+export function StatusGlyph({ status }: { status: ReviewStatus }) {
+  return (
+    <svg
+      aria-hidden
+      viewBox="0 0 24 24"
+      className={cn("size-3 shrink-0", COLOR[status])}
+    >
+      {SHAPES[status]}
+    </svg>
+  )
+}

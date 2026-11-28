@@ -3,6 +3,8 @@ import "@testing-library/jest-dom/vitest"
 import { cleanup } from "@testing-library/react"
 import { afterAll, afterEach, beforeAll, vi } from "vitest"
 
+import { resetStationReachability } from "@/lib/station-reachability"
+
 import { server } from "./mocks/server"
 
 beforeAll(() => {
@@ -32,6 +34,7 @@ beforeAll(() => {
   }
 })
 afterEach(() => {
+  resetStationReachability()
   server.resetHandlers()
   cleanup()
 })

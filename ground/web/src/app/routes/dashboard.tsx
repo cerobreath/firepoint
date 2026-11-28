@@ -1,123 +1,108 @@
-import { useCallback } from "react"
-import { useSearchParams } from "react-router"
+import { useCallback, useEffect, useMemo } from "react"
 
-import { Badge } from "@/components/ui/badge"
-import { Separator } from "@/components/ui/separator"
-import { type QueueFilter } from "@/config/paths"
-import { team } from "@/config/team"
-import { useWhoami } from "@/features/auth/api/get-whoami"
-import { SignInDialog } from "@/features/auth/components/sign-in-dialog"
-import { useCandidates } from "@/features/candidates/api/get-candidates"
-import { CandidateDetail } from "@/features/candidates/components/candidate-detail"
-import { CandidateQueue } from "@/features/candidates/components/candidate-queue"
-import { DeviceStatus } from "@/features/devices/components/device-status"
+import { DetailPane } from "@/features/detail/components/detail-pane"
 import { SituationMap } from "@/features/map/components/situation-map"
-import { StatsSummary } from "@/features/stats/components/stats-summary"
-import { useSurface } from "@/features/surface/api/get-surface"
-import { TeamDialog } from "@/features/team/components/team-dialog"
+import {
+  type QueueCounts,
+  QueuePanel,
+} from "@/features/queue/components/queue-panel"
+import { useWorkspaceParams } from "@/features/queue/hooks/use-workspace-params"
+import { buildQueueEntries, leadOf } from "@/features/queue/utils/queue-entries"
+import { useSearchQuery } from "@/hooks/use-search-query"
+import { useCandidates } from "@/lib/api/candidates/get-candidates"
+import { useStats } from "@/lib/api/stats/get-stats"
+import { useSurface } from "@/lib/api/surface/get-surface"
+import type { Candidate, Stats } from "@/types/api"
 
-import { useLiveState } from "../provider"
+const countsOf = (
+  stats: Stats | undefined,
+  candidates: Candidate[]
+): QueueCounts => {
+  if (stats)
+    return {
+      pending_review: stats.pending,
+      all: stats.candidates,
+      confirmed: stats.confirmed,
+      rejected: stats.rejected,
+    }
+  const count = (status: Candidate["properties"]["status"]) =>
+    candidates.filter((c) => c.properties.status === status).length
+  return {
+    pending_review: count("pending_review"),
+    all: candidates.length,
+    confirmed: count("confirmed"),
+    rejected: count("rejected"),
+  }
+}
 
-const FILTERS: QueueFilter[] = [
-  "pending_review",
-  "all",
-  "confirmed",
-  "rejected",
-]
+const NO_CANDIDATES: Candidate[] = []
 
 export default function DashboardRoute() {
-  const [params, setParams] = useSearchParams()
-  const raw = params.get("filter")
-  const filter: QueueFilter = FILTERS.includes(raw as QueueFilter)
-    ? (raw as QueueFilter)
-    : "pending_review"
-  const selected = params.get("candidate")
-
-  const candidates = useCandidates({ filter })
+  const [workspace, update] = useWorkspaceParams()
+  const [query, setQuery] = useSearchQuery()
+  const candidates = useCandidates()
+  const stats = useStats()
   const surface = useSurface()
-  const whoami = useWhoami()
-  const live = useLiveState()
 
-  const update = useCallback(
-    (next: { filter?: QueueFilter; candidate?: string | null }) =>
-      setParams(
-        (prev) => {
-          const p = new URLSearchParams(prev)
-          if (next.filter !== undefined) {
-            if (next.filter === "pending_review") p.delete("filter")
-            else p.set("filter", next.filter)
-          }
-          if (next.candidate !== undefined) {
-            if (next.candidate) p.set("candidate", next.candidate)
-            else p.delete("candidate")
-          }
-          return p
-        },
-        { replace: true }
-      ),
-    [setParams]
+  const all = candidates.data?.features ?? NO_CANDIDATES
+  const entries = useMemo(
+    () =>
+      buildQueueEntries(all, {
+        filter: workspace.filter,
+        sort: workspace.sort,
+        query,
+      }),
+    [all, workspace.filter, workspace.sort, query]
+  )
+  const firstKey = entries.length > 0 ? leadOf(entries[0]).id : null
+
+  useEffect(() => {
+    if (!workspace.candidate && firstKey) update({ candidate: firstKey })
+  }, [workspace.candidate, firstKey, update])
+
+  const select = useCallback(
+    (candidate: string) => update({ candidate }),
+    [update]
+  )
+  const open = useCallback(
+    (candidate: string) => update({ candidate, paneCollapsed: false }),
+    [update]
   )
 
   return (
-    <div className="flex h-svh flex-col bg-background text-foreground">
-      <header className="flex h-12 shrink-0 items-center gap-4 border-b px-4">
-        <span className="font-semibold tracking-wide whitespace-nowrap">
-          FIRE POINT{" "}
-          <span className="font-normal text-muted-foreground">
-            ground station
-          </span>
-        </span>
-        <span className="hidden text-sm whitespace-nowrap text-muted-foreground lg:inline">
-          {team.name}
-        </span>
-        <Separator orientation="vertical" className="h-5" />
-        <div className="hidden min-w-0 flex-1 md:block">
-          <StatsSummary />
-        </div>
-        <div className="ml-auto flex items-center gap-3">
-          <div className="hidden md:block">
-            <DeviceStatus />
-          </div>
-          <Badge
-            variant={live === "live" ? "secondary" : "outline"}
-            aria-live="polite"
-          >
-            {live}
-          </Badge>
-          <TeamDialog />
-          <SignInDialog />
-        </div>
-      </header>
-
-      <main className="grid min-h-0 flex-1 grid-rows-[1fr_1fr] md:grid-cols-[1fr_440px] md:grid-rows-1">
-        <section className="relative min-h-0" aria-label="Map">
-          <SituationMap
-            candidates={candidates.data}
-            surface={surface.data}
-            selectedKey={selected}
-            onSelect={(key) => update({ candidate: key })}
-          />
-        </section>
-        <aside
-          className="flex min-h-0 flex-col border-t md:border-t-0 md:border-l"
-          aria-label="Queue"
-        >
-          <CandidateQueue
-            filter={filter}
-            selectedKey={selected}
-            onFilterChange={(f) => update({ filter: f, candidate: null })}
-            onSelect={(key) => update({ candidate: key })}
-          />
-          {selected && (
-            <div className="max-h-[60%] min-h-0 overflow-y-auto border-t">
-              <CandidateDetail
-                candidateKey={selected}
-                canReview={!!whoami.data?.can_review}
-              />
-            </div>
-          )}
-        </aside>
-      </main>
+    <div className="flex h-full min-h-0 bg-surface-0 text-text-1">
+      <QueuePanel
+        entries={entries}
+        isLoading={candidates.isPending}
+        loadFailed={candidates.isError && candidates.data === undefined}
+        onRetry={() => void candidates.refetch()}
+        counts={countsOf(stats.data, all)}
+        filter={workspace.filter}
+        onFilterChange={(filter) => update({ filter })}
+        sort={workspace.sort}
+        onSortChange={(sort) => update({ sort })}
+        selectedKey={workspace.candidate}
+        onSelect={select}
+        onOpen={open}
+        query={query}
+        onClearQuery={() => setQuery("")}
+        collapsed={workspace.queueCollapsed}
+        onCollapsedChange={(queueCollapsed) => update({ queueCollapsed })}
+      />
+      <section aria-label="Map" className="relative min-w-0 flex-1">
+        <SituationMap
+          candidates={candidates.data?.features}
+          surface={surface.data}
+          selectedKey={workspace.candidate}
+          onSelect={open}
+        />
+      </section>
+      <DetailPane
+        candidateKey={workspace.candidate}
+        collapsed={workspace.paneCollapsed}
+        onCollapsedChange={(paneCollapsed) => update({ paneCollapsed })}
+        onSelectCandidate={select}
+      />
     </div>
   )
 }

@@ -488,12 +488,29 @@ export function checkDataAccess(p: Project): Violation[] {
 const pascal = (kebab: string) =>
   kebab.replace(/(^|-)([a-z0-9])/g, (_, __, c: string) => c.toUpperCase())
 
+const isApiFile = (f: string) => {
+  const parts = f.split("/")
+  const inFeature = parts[1] === "features" && parts[3] === "api"
+  const inSharedApi =
+    parts[1] === "lib" && parts[2] === "api" && parts.length === 5
+  return inFeature || inSharedApi
+}
+
 export function checkApiLayer(p: Project): Violation[] {
   const out: Violation[] = []
   for (const f of codeFiles(p)) {
+    if (!isApiFile(f) || isTestFile(f)) continue
     const parts = f.split("/")
-    if (parts[1] !== "features" || parts[3] !== "api" || isTestFile(f)) continue
     const base = parts[parts.length - 1].replace(/\.tsx?$/, "")
+    if (base === "keys") {
+      if (!/export const \w+Keys = \{/.test(p.get(f)!))
+        out.push({
+          rule: "api-layer",
+          file: f,
+          detail: "keys.ts must export a <domain>Keys factory object",
+        })
+      continue
+    }
     const [verb, ...rest] = base.split("-")
     if (!API_VERBS.includes(verb) || rest.length === 0) {
       out.push({
@@ -542,7 +559,7 @@ export function checkApiLayer(p: Project): Violation[] {
             detail: `query file must export ${name}`,
           })
       }
-      if (!/\bqueryOptions\(/.test(text))
+      if (!/\b(queryOptions|infiniteQueryOptions)(<[^]*?>)?\(/.test(text))
         out.push({
           rule: "api-layer",
           file: f,
