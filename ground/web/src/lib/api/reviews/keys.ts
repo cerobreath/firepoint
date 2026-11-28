@@ -13,4 +13,5 @@ export const reviewKeys = {
   list: (filters: ReviewsFilters = {}) =>
     [...reviewKeys.lists(), filters] as const,
   head: () => [...reviewKeys.all, "head"] as const,
+  verification: () => [...reviewKeys.all, "verification"] as const,
 }

@@ -17,3 +17,28 @@ export const ageSince = (iso: string | null | undefined, now: number) =>
 
 export const formatUtcClock = (epochMs: number) =>
   `${new Date(epochMs).toISOString().slice(11, 19)} UTC`
+
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const
+
+const twoDigits = (value: number) => String(value).padStart(2, "0")
+
+export function formatUtcDayTime(iso: string) {
+  const date = new Date(iso)
+  const day = twoDigits(date.getUTCDate())
+  const month = MONTHS[date.getUTCMonth()]
+  const time = `${twoDigits(date.getUTCHours())}:${twoDigits(date.getUTCMinutes())}`
+  return `${day} ${month} ${time}`
+}
