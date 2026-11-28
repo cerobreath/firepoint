@@ -244,6 +244,12 @@ export const feedSchema = z.object({
 })
 export type Feed = z.infer<typeof feedSchema>
 
+export const readinessSchema = z.object({
+  ok: z.boolean(),
+  checks: z.record(z.string(), z.string()),
+})
+export type Readiness = z.infer<typeof readinessSchema>
+
 export const auditEntrySchema = z.object({
   seq: z.number(),
   at: z.string(),

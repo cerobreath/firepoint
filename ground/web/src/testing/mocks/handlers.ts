@@ -6,6 +6,7 @@ import type {
   CandidateDetail,
   Device,
   Feed,
+  Readiness,
   ReviewStatus,
   Surface,
   Whoami,
@@ -48,6 +49,11 @@ export const tokenOperator: Whoami = {
 
 export const LOGOUT_URL = "https://login.example.org/logout"
 
+export const READY: Readiness = {
+  ok: true,
+  checks: { postgres: "ok", s3: "ok", nats: "ok" },
+}
+
 const GENESIS_HASH = "0".repeat(64)
 const INGEST_REJECTS = 3
 
@@ -58,6 +64,7 @@ export const db = {
   surface: kyivSurface(),
   feeds: [] as Feed[],
   devices: [] as Device[],
+  readiness: READY,
   session: null as Whoami | null,
   entra: true,
   auditBrokenAtSeq: null as number | null,
@@ -70,6 +77,7 @@ export type DbSeed = {
   surface?: Surface
   feeds?: Feed[]
   devices?: Device[]
+  readiness?: Readiness
 }
 
 export const resetDb = (seed: DbSeed = {}) => {
@@ -83,6 +91,7 @@ export const resetDb = (seed: DbSeed = {}) => {
   db.surface = seed.surface ?? kyivSurface()
   db.feeds = seed.feeds ?? kyivFeeds()
   db.devices = seed.devices ?? kyivDevices()
+  db.readiness = seed.readiness ?? READY
 }
 resetDb()
 
@@ -234,6 +243,10 @@ export const handlers = [
   }),
 
   http.get("*/api/v1/devices", () => HttpResponse.json(db.devices)),
+
+  http.get("*/readyz", () =>
+    HttpResponse.json(db.readiness, { status: db.readiness.ok ? 200 : 503 })
+  ),
 
   http.get("*/api/v1/feeds", () => HttpResponse.json(db.feeds)),
 
