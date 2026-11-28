@@ -347,6 +347,8 @@ async def stats(pool: asyncpg.Pool) -> dict:
             """SELECT (SELECT count(*) FROM evidence) AS evidence,
                       (SELECT count(*) FROM candidates WHERE active) AS candidates,
                       (SELECT count(*) FROM candidates WHERE active AND status = 'pending_review') AS pending,
+                      (SELECT count(*) FROM candidates WHERE active AND status = 'confirmed') AS confirmed,
+                      (SELECT count(*) FROM candidates WHERE active AND status = 'rejected') AS rejected,
                       (SELECT count(*) FROM ingest_rejects) AS rejects,
                       (SELECT count(*) FROM event_outbox) AS outbox,
                       (SELECT max(ingested_at) FROM evidence) AS last_ingest"""
