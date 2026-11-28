@@ -1,9 +1,18 @@
+import { canReview } from "@/features/auth/utils/roles"
+import { CandidateDetail } from "@/features/candidates/components/candidate-detail"
+import { ListView } from "@/features/list/components/list-view"
+import { useWhoami } from "@/lib/api/auth/get-whoami"
+
 export default function ListRoute() {
+  const whoami = useWhoami()
   return (
-    <section className="h-full bg-surface-0 px-4 py-4">
-      <h1 className="text-[17px] leading-6 font-bold text-text-1">
-        Detections list
-      </h1>
-    </section>
+    <ListView
+      renderDetail={(candidateKey) => (
+        <CandidateDetail
+          candidateKey={candidateKey}
+          canReview={canReview(whoami.data)}
+        />
+      )}
+    />
   )
 }

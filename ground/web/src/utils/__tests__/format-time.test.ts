@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { ageSince, formatAge, formatUtcClock } from "../format-time"
+import {
+  ageSince,
+  formatAge,
+  formatUtcClock,
+  formatUtcDayTime,
+} from "../format-time"
 
 const HOUR = 3_600_000
 
@@ -29,5 +34,15 @@ describe("formatUtcClock", () => {
     expect(formatUtcClock(Date.parse("2026-11-28T15:02:41.900Z"))).toBe(
       "15:02:41 UTC"
     )
+  })
+})
+
+describe("formatUtcDayTime", () => {
+  it.each([
+    ["2026-09-12T11:00:00+00:00", "12 Sep 11:00"],
+    ["2026-09-09T23:59:59Z", "28 Sep 23:59"],
+    ["2026-11-28T16:36:00+02:00", "28 Nov 14:36"],
+  ])("%s reads %s in UTC", (iso, label) => {
+    expect(formatUtcDayTime(iso)).toBe(label)
   })
 })

@@ -60,6 +60,7 @@ export const db = {
   devices: [] as Device[],
   session: null as Whoami | null,
   entra: true,
+  auditBrokenAtSeq: null as number | null,
   requests: [] as Request[],
 }
 
@@ -75,6 +76,7 @@ export const resetDb = (seed: DbSeed = {}) => {
   const kyiv = kyivSeed()
   db.session = null
   db.entra = true
+  db.auditBrokenAtSeq = null
   db.requests = []
   db.candidates = seed.candidates ?? kyiv.candidates
   db.audit = seed.audit ?? (seed.candidates ? [] : kyiv.audit)
@@ -256,6 +258,19 @@ export const handlers = [
     return HttpResponse.json(
       last ? { seq: last.seq, hash: last.hash } : { seq: 0, hash: GENESIS_HASH }
     )
+  }),
+
+  http.get("*/api/v1/reviews/verify", ({ request }) => {
+    const principal = principalOf(request)
+    if (!principal) return unauthorized()
+    if (!principal.can_review) return forbidden()
+    const brokenAt = db.auditBrokenAtSeq
+    return HttpResponse.json({
+      ok: brokenAt === null,
+      checked: brokenAt === null ? db.audit.length : brokenAt - 1,
+      first_bad_seq: brokenAt,
+      anchored: false,
+    })
   }),
 
   http.get("*/api/v1/reviews", ({ request }) => {

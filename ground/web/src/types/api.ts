@@ -269,6 +269,14 @@ export const auditHeadSchema = z.object({
 })
 export type AuditHead = z.infer<typeof auditHeadSchema>
 
+export const auditVerdictSchema = z.object({
+  ok: z.boolean(),
+  checked: z.number(),
+  first_bad_seq: z.number().nullable(),
+  anchored: z.boolean(),
+})
+export type AuditVerdict = z.infer<typeof auditVerdictSchema>
+
 export const principalViaSchema = z.enum(["entra", "token"])
 export type PrincipalVia = z.infer<typeof principalViaSchema>
 
