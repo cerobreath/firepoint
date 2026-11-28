@@ -25,11 +25,11 @@ def liveness(heartbeat_age_s: float | None, revoked: bool) -> DeviceState:
     return "online"
 
 
-async def record_heartbeat(conn: asyncpg.Connection, beat: Heartbeat, client_ip: str | None) -> HeartbeatReply:
+async def record_heartbeat(conn: asyncpg.Connection, beat: Heartbeat, client_ip: str | None, stream_fps: float = 0.0) -> HeartbeatReply:
     received_at: datetime = await conn.fetchval(
         "UPDATE devices SET last_heartbeat_at = now(), status = $2, last_ip = $3::inet WHERE device_id = $1 RETURNING last_heartbeat_at",
         beat.device_id,
         beat.model_dump(),
         client_ip,
     )
-    return HeartbeatReply(device_id=beat.device_id, received_at=received_at, interval_s=HEARTBEAT_INTERVAL_S)
+    return HeartbeatReply(device_id=beat.device_id, received_at=received_at, interval_s=HEARTBEAT_INTERVAL_S, stream_fps=stream_fps)

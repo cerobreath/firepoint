@@ -64,6 +64,10 @@ class Settings(BaseSettings):
     feed_s3_revisit_h: float = 24.0
     feed_s3_timeliness_h: float = 3.0
 
+    live_stream_fps: float = Field(4.0, gt=0, le=15)
+    live_max_viewers: int = Field(8, ge=1, le=100)
+    live_idle_close_s: float = Field(30.0, gt=0, le=600)
+
     @field_validator("s3_public_endpoint", "public_origin", "entra_authority")
     @classmethod
     def _strip(cls, v: str) -> str:

@@ -94,9 +94,11 @@ class Heartbeat(BaseModel):
     site: HeartbeatSite | None = None
     platform: NulFreeText = Field(min_length=1, max_length=32)
     suppressed: SuppressedCounts
+    preview_url: str | None = Field(default=None, max_length=256, pattern=r"^https?://[^\s\x00]+$")
 
 
 class HeartbeatReply(BaseModel):
     device_id: str
     received_at: datetime
     interval_s: float
+    stream_fps: float = 0.0
