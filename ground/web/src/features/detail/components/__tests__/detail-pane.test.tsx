@@ -1,5 +1,6 @@
 import { act } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { delay, http } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { setOperatorToken } from "@/lib/auth"
@@ -15,6 +16,7 @@ import {
   resetDb,
 } from "@/testing/mocks/handlers"
 import { MERGED_CANDIDATE_KEY } from "@/testing/mocks/kyiv-fixtures"
+import { server } from "@/testing/mocks/server"
 import {
   fireEvent,
   renderWithProviders,
@@ -24,7 +26,7 @@ import {
 } from "@/testing/test-utils"
 import type { CandidateDetail, ReviewStatus } from "@/types/api"
 
-import { DetailPane } from "../detail-pane"
+import { DetailPane, SKELETON_DELAY_MS } from "../detail-pane"
 
 const candidateOfRank = (rank: number): CandidateDetail => {
   const candidate = db.candidates.find(
@@ -520,6 +522,31 @@ describe("DetailPane: keyboard", () => {
     await userEvent.keyboard("r")
     expect(db.requests).toHaveLength(0)
     expect(screen.queryByText("Why reject?")).not.toBeInTheDocument()
+  })
+})
+
+describe("DetailPane: loading", () => {
+  afterEach(() => vi.useRealTimers())
+
+  it("shows no skeleton for the first second, then shows it", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    server.use(
+      http.get("*/api/v1/candidates/:key", async () => {
+        await delay("infinite")
+      })
+    )
+    renderPane(1)
+    expect(
+      screen.getByRole("button", { name: "Collapse detail" })
+    ).toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(SKELETON_DELAY_MS - 1)
+    })
+    expect(screen.queryByLabelText("Loading detection")).not.toBeInTheDocument()
+    act(() => {
+      vi.advanceTimersByTime(1)
+    })
+    expect(screen.getByLabelText("Loading detection")).toBeInTheDocument()
   })
 })
 

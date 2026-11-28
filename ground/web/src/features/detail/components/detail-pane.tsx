@@ -13,6 +13,7 @@ import type { CandidateDetailProperties } from "@/types/api"
 
 import { useDecision } from "../hooks/use-decision"
 import { useDecisionShortcuts } from "../hooks/use-decision-shortcuts"
+import { useDelayedFlag } from "../hooks/use-delayed-flag"
 import { isReopenedBySystem } from "../utils/review-status"
 
 import { ConflictAlert } from "./conflict-alert"
@@ -32,6 +33,7 @@ export type DetailPaneProps = {
 }
 
 const LABEL_REFRESH_MS = 30_000
+export const SKELETON_DELAY_MS = 1000
 
 function CollapsedRail({
   candidateKey,
@@ -103,7 +105,11 @@ function PaneShell({
 
 function PaneSkeleton() {
   return (
-    <div aria-busy className="flex flex-col gap-3 px-4 pt-3">
+    <div
+      aria-busy
+      aria-label="Loading detection"
+      className="flex flex-col gap-3 px-4 pt-3"
+    >
       <Skeleton className="h-[18px] w-10 bg-surface-3" />
       <Skeleton className="h-[27px] w-2/3 bg-surface-3" />
       <Skeleton className="h-[17px] w-1/3 bg-surface-3" />
@@ -219,11 +225,12 @@ function ExpandedPane({
   const whoami = useWhoami()
   const canReview = whoami.data?.can_review === true
   const readOnly = whoami.data?.can_review === false
+  const showSkeleton = useDelayedFlag(candidate.isPending, SKELETON_DELAY_MS)
 
   if (candidate.isPending)
     return (
       <PaneShell onCollapse={onCollapse}>
-        <PaneSkeleton />
+        {showSkeleton && <PaneSkeleton />}
       </PaneShell>
     )
   if (isNotFound(candidate.error))
