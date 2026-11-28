@@ -25,7 +25,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const section = (name: string) => screen.findByRole("region", { name })
+const COLD_ROUTE_TIMEOUT = { timeout: 5000 }
+
+const section = (name: string) =>
+  screen.findByRole("region", { name }, COLD_ROUTE_TIMEOUT)
 
 const feedRows = async () => {
   const feeds = await section("Satellite feeds")
@@ -36,12 +39,15 @@ const feedRows = async () => {
 }
 
 const nodeRow = async (label: string) =>
-  within(await screen.findByRole("list", { name: "Ground nodes" })).getByRole(
-    "listitem",
-    { name: label }
-  )
+  within(
+    await screen.findByRole(
+      "list",
+      { name: "Ground nodes" },
+      COLD_ROUTE_TIMEOUT
+    )
+  ).getByRole("listitem", { name: label })
 
-describe("sensors: satellite feeds", () => {
+describe("sensors-page: satellite-feeds, sensor-glyph", () => {
   it("lists each feed with an absolute last observation, count and state", async () => {
     renderApp("/sensors")
     const [radar, optical, thermal] = await feedRows()
@@ -76,7 +82,7 @@ describe("sensors: satellite feeds", () => {
   })
 })
 
-describe("sensors: ground nodes", () => {
+describe("sensors-page: ground-nodes, sensors-section", () => {
   it("shows report age, 24 h detections and OK for an online node", async () => {
     renderApp("/sensors")
     const row = await nodeRow("Bench rig, Chernihiv")
@@ -123,7 +129,7 @@ describe("sensors: ground nodes", () => {
   })
 })
 
-describe("sensors: node diagnostics", () => {
+describe("sensors-page: node-diagnostics-pane", () => {
   it("opens the pane from the row, keeps the node in the URL and closes it again", async () => {
     const { router } = renderApp("/sensors")
     const row = await nodeRow("Bench rig, Chernihiv")
@@ -205,7 +211,7 @@ describe("sensors: node diagnostics", () => {
   })
 })
 
-describe("sensors: pipeline", () => {
+describe("sensors-page: pipeline-status", () => {
   const pipelineValue = async (label: string) => {
     const pipeline = await section("Pipeline")
     return within(pipeline).getByText(label).nextElementSibling
@@ -244,7 +250,7 @@ describe("sensors: pipeline", () => {
   })
 })
 
-describe("sensors: feed age source", () => {
+describe("sensors-page: satellite-feeds age source", () => {
   it("does not repeat relative feed ages on the page", async () => {
     resetDb({
       feeds: [

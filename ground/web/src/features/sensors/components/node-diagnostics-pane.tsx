@@ -10,7 +10,6 @@ import { cn } from "@/lib/utils"
 import type { Device, DeviceDiagnostics } from "@/types/api"
 import { formatAge } from "@/utils/format-time"
 
-import { diagnosticsPaneMotion } from "../sensors-motion"
 import {
   formatFrameRate,
   formatLatency,
@@ -18,6 +17,7 @@ import {
   formatQueue,
   linkReading,
 } from "../utils/sensor-format"
+import { diagnosticsPaneMotion } from "../utils/sensors-motion"
 
 import { DIAGNOSTICS_PANE_ID } from "./ground-nodes"
 import { ReadingValue } from "./sensor-glyph"
