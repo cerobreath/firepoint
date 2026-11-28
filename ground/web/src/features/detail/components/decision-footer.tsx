@@ -2,6 +2,8 @@ import { AnimatePresence, m } from "framer-motion"
 
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
+import { KEYMAP } from "@/lib/keymap"
+import { keysLabel } from "@/lib/keys"
 import type { CandidateDetailProperties } from "@/types/api"
 
 import type { Decision } from "../hooks/use-decision"
@@ -30,7 +32,7 @@ function DecisionButtons({ decision }: { decision: Decision }) {
           aria-hidden
           className="h-[18px] min-w-[18px] rounded-[2px] border border-primary-foreground bg-transparent px-1 text-xs font-normal text-primary-foreground"
         >
-          C
+          {keysLabel(KEYMAP.confirm)}
         </Kbd>
       </Button>
       <Button
@@ -45,7 +47,7 @@ function DecisionButtons({ decision }: { decision: Decision }) {
           aria-hidden
           className="h-[18px] min-w-[18px] rounded-[2px] border border-hairline-strong bg-transparent px-1 text-xs font-normal text-text-2"
         >
-          R
+          {keysLabel(KEYMAP.reject)}
         </Kbd>
       </Button>
     </div>

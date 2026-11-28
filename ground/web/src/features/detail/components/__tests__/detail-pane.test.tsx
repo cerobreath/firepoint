@@ -16,6 +16,7 @@ import {
 } from "@/testing/mocks/handlers"
 import { MERGED_CANDIDATE_KEY } from "@/testing/mocks/kyiv-fixtures"
 import {
+  fireEvent,
   renderWithProviders,
   screen,
   waitFor,
@@ -474,6 +475,33 @@ describe("DetailPane: keyboard", () => {
         screen.queryByRole("heading", { name: "Why reject?" })
       ).not.toBeInTheDocument()
     )
+  })
+
+  it("matches C, R and U by physical key on a Cyrillic layout", async () => {
+    renderPane(1)
+    await screen.findByRole("button", { name: "Confirm" })
+    fireEvent.keyDown(document.body, { key: "с", code: "KeyC" })
+    expect(await screen.findByText("Detection confirmed")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(candidateOfRank(1).properties.status).toBe("confirmed")
+    )
+    fireEvent.keyDown(document.body, { key: "г", code: "KeyU" })
+    await waitFor(() =>
+      expect(candidateOfRank(1).properties.status).toBe("pending_review")
+    )
+    await screen.findByRole("button", { name: "Confirm" })
+    fireEvent.keyDown(document.body, { key: "к", code: "KeyR" })
+    expect(
+      await screen.findByRole("heading", { name: "Why reject?" })
+    ).toBeInTheDocument()
+  })
+
+  it("leaves Ctrl+C to the browser", async () => {
+    renderPane(1)
+    await screen.findByRole("button", { name: "Confirm" })
+    fireEvent.keyDown(document.body, { key: "c", code: "KeyC", ctrlKey: true })
+    fireEvent.keyDown(document.body, { key: "с", code: "KeyC", metaKey: true })
+    expect(db.requests).toHaveLength(0)
   })
 
   it("ignores shortcuts while typing a note", async () => {

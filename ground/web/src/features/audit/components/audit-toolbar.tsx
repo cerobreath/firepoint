@@ -2,6 +2,8 @@ import { Search } from "lucide-react"
 
 import { Input } from "@/components/ui/input"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { KEYMAP } from "@/lib/keymap"
+import { matchesAny } from "@/lib/keys"
 
 import {
   ACTION_LABEL,
@@ -34,7 +36,8 @@ export function AuditToolbar({
           value={search}
           onChange={(event) => onSearchChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Escape") event.currentTarget.blur()
+            if (matchesAny(event.nativeEvent, KEYMAP.leaveField))
+              event.currentTarget.blur()
           }}
           aria-label={AUDIT_SEARCH_LABEL}
           placeholder={AUDIT_SEARCH_LABEL}

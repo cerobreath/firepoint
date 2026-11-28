@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react"
+import { useKeyBindings } from "@/hooks/use-key-bindings"
+import { KEYMAP } from "@/lib/keymap"
+import type { Binding, Keys } from "@/lib/keys"
 
 export type DecisionShortcuts = {
   onConfirm?: () => void
@@ -7,45 +9,29 @@ export type DecisionShortcuts = {
   onCancel?: () => void
 }
 
-const isEditableTarget = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable ||
-    ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))
-
-const hasModifier = (event: KeyboardEvent) =>
-  event.metaKey || event.ctrlKey || event.altKey
+const bindingFor = (
+  keys: Keys,
+  handler: (() => void) | undefined,
+  whileTyping = false
+): Binding => ({
+  keys,
+  run: () => handler?.(),
+  when: () => handler !== undefined,
+  whileTyping,
+})
 
 export function useDecisionShortcuts(
   shortcuts: DecisionShortcuts,
   enabled: boolean
 ) {
-  const latest = useRef(shortcuts)
-  useEffect(() => {
-    latest.current = shortcuts
-  })
-
-  useEffect(() => {
-    if (!enabled) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || hasModifier(event) || event.repeat) return
-      const { onConfirm, onReject, onUndo, onCancel } = latest.current
-      if (event.key === "Escape") {
-        if (!onCancel) return
-        event.preventDefault()
-        onCancel()
-        return
-      }
-      if (isEditableTarget(event.target)) return
-      const handler = {
-        c: onConfirm,
-        r: onReject,
-        u: onUndo,
-      }[event.key.toLowerCase()]
-      if (!handler) return
-      event.preventDefault()
-      handler()
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [enabled])
+  const { onConfirm, onReject, onUndo, onCancel } = shortcuts
+  useKeyBindings(
+    [
+      bindingFor(KEYMAP.cancel, onCancel, true),
+      bindingFor(KEYMAP.confirm, onConfirm),
+      bindingFor(KEYMAP.reject, onReject),
+      bindingFor(KEYMAP.undo, onUndo),
+    ],
+    enabled
+  )
 }

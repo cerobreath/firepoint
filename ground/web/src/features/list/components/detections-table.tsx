@@ -11,6 +11,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { KEYMAP } from "@/lib/keymap"
+import { dispatch } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import type { Candidate, ReviewStatus } from "@/types/api"
 import { formatUtcDayTime } from "@/utils/format-time"
@@ -216,9 +218,9 @@ function DetectionRow({
   onSelect,
 }: DetectionRowProps) {
   const selectOnKey = (event: KeyboardEvent<HTMLTableRowElement>) => {
-    if (event.key !== "Enter" && event.key !== " ") return
-    event.preventDefault()
-    onSelect(candidate.id)
+    dispatch(event.nativeEvent, [
+      { keys: KEYMAP.openRow, run: () => onSelect(candidate.id) },
+    ])
   }
   return (
     <MotionTableRow

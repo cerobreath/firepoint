@@ -1,8 +1,10 @@
-import { type ReactNode, useEffect, useRef, useState } from "react"
+import { type ReactNode, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
+import { useKeyBindings } from "@/hooks/use-key-bindings"
 import { useSearchQuery } from "@/hooks/use-search-query"
 import { useCandidates } from "@/lib/api/candidates/get-candidates"
+import { KEYMAP } from "@/lib/keymap"
 import { readMapViewport } from "@/lib/map-viewport"
 
 import { useDelayedFlag } from "../hooks/use-delayed-flag"
@@ -20,13 +22,6 @@ import { DetectionsTable } from "./detections-table"
 import { ListToolbar } from "./list-toolbar"
 
 export const SKELETON_DELAY_MS = 1000
-
-const isTypingTarget = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable ||
-    !!target.closest("input, textarea, select, [contenteditable='true']"))
-
-const STEP: Partial<Record<string, number>> = { ArrowDown: 1, ArrowUp: -1 }
 
 function TableMessage({ children }: { children: ReactNode }) {
   return (
@@ -70,28 +65,30 @@ export function ListView({ renderDetail }: ListViewProps) {
   const skeleton = useDelayedFlag(candidates.isPending, SKELETON_DELAY_MS)
   const { select } = params
 
-  useEffect(() => {
-    const moveSelection = (event: KeyboardEvent) => {
-      const step = STEP[event.key]
-      if (!step || event.altKey || event.metaKey || event.ctrlKey) return
-      if (isTypingTarget(event.target) || rows.length === 0) return
-      event.preventDefault()
-      const current = rows.findIndex((row) => row.id === selectedKey)
-      const nextIndex =
-        current === -1
-          ? 0
-          : Math.min(rows.length - 1, Math.max(0, current + step))
-      const next = rows[nextIndex]
-      select(next.id)
-      const element = tableArea.current?.querySelector<HTMLElement>(
-        `[data-candidate-key="${next.id}"]`
-      )
-      element?.focus({ preventScroll: true })
-      element?.scrollIntoView({ block: "nearest" })
-    }
-    window.addEventListener("keydown", moveSelection)
-    return () => window.removeEventListener("keydown", moveSelection)
-  }, [rows, selectedKey, select])
+  const moveSelection = (step: 1 | -1) => {
+    const current = rows.findIndex((row) => row.id === selectedKey)
+    const nextIndex =
+      current === -1
+        ? 0
+        : Math.min(rows.length - 1, Math.max(0, current + step))
+    const next = rows[nextIndex]
+    select(next.id)
+    const element = tableArea.current?.querySelector<HTMLElement>(
+      `[data-candidate-key="${next.id}"]`
+    )
+    element?.focus({ preventScroll: true })
+    element?.scrollIntoView({ block: "nearest" })
+  }
+  const hasRows = () => rows.length > 0
+
+  useKeyBindings([
+    { keys: KEYMAP.selectNext, run: () => moveSelection(1), when: hasRows },
+    {
+      keys: KEYMAP.selectPrevious,
+      run: () => moveSelection(-1),
+      when: hasRows,
+    },
+  ])
 
   const message = (() => {
     if (candidates.isError && !candidates.data)

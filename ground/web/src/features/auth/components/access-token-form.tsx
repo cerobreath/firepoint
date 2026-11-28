@@ -12,6 +12,8 @@ import { Input } from "@/components/ui/input"
 import { getWhoami } from "@/lib/api/auth/get-whoami"
 import { authKeys } from "@/lib/api/auth/keys"
 import { getOperatorToken, setOperatorToken } from "@/lib/auth"
+import { KEYMAP } from "@/lib/keymap"
+import { matchesAny } from "@/lib/keys"
 
 const MIN_TOKEN_LENGTH = 16
 
@@ -57,7 +59,9 @@ export function AccessTokenForm({ onSignedIn }: { onSignedIn: () => void }) {
           value={token}
           aria-invalid={!!error}
           onChange={(e) => setToken(e.target.value)}
-          onKeyDown={(e) => e.key === "Enter" && submit()}
+          onKeyDown={(e) => {
+            if (matchesAny(e.nativeEvent, KEYMAP.submitField)) void submit()
+          }}
           className="rounded-none border-ops-line bg-transparent text-ops-text focus-visible:border-ops-text"
         />
         {error ? (

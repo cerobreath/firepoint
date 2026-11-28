@@ -172,6 +172,15 @@ describe("sensors-page: node-diagnostics-pane", () => {
     await waitFor(() => expect(router.state.location.search).toBe(""))
   })
 
+  it("closes the pane with Esc", async () => {
+    const { router } = renderApp("/sensors?node=fp-edge-01")
+    await screen.findByRole("complementary", {
+      name: "Diagnostics for fp-edge-01",
+    })
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(router.state.location.search).toBe(""))
+  })
+
   it("flags a down link", async () => {
     const [device] = db.devices
     resetDb({

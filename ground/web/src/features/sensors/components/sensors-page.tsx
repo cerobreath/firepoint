@@ -1,7 +1,8 @@
 import { AnimatePresence } from "framer-motion"
-import { useEffect } from "react"
 
+import { useKeyBindings } from "@/hooks/use-key-bindings"
 import { useDevices } from "@/lib/api/devices/get-devices"
+import { KEYMAP } from "@/lib/keymap"
 
 import { useSelectedNode } from "../hooks/use-selected-node"
 
@@ -17,14 +18,16 @@ export function SensorsPage() {
   const selectedDevice =
     devices.data?.find((device) => device.device_id === selectedNodeId) ?? null
 
-  useEffect(() => {
-    if (!selectedNodeId) return
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") selectNode(null)
-    }
-    window.addEventListener("keydown", closeOnEscape)
-    return () => window.removeEventListener("keydown", closeOnEscape)
-  }, [selectedNodeId, selectNode])
+  useKeyBindings(
+    [
+      {
+        keys: KEYMAP.closePane,
+        run: () => selectNode(null),
+        whileTyping: true,
+      },
+    ],
+    selectedNodeId !== null
+  )
 
   return (
     <div className="flex h-full bg-surface-0">

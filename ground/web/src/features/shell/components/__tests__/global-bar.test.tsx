@@ -10,7 +10,14 @@ import {
   installFakeEventSource,
 } from "@/testing/mocks/event-source"
 import { db, entraViewer, LOGOUT_URL, resetDb } from "@/testing/mocks/handlers"
-import { act, renderApp, screen, waitFor, within } from "@/testing/test-utils"
+import {
+  act,
+  fireEvent,
+  renderApp,
+  screen,
+  waitFor,
+  within,
+} from "@/testing/test-utils"
 
 vi.mock("maplibre-gl", async () =>
   (await import("@/testing/mocks/maplibre")).createMaplibreMock()
@@ -156,6 +163,16 @@ describe("global-search", () => {
     await userEvent.type(search, "#04")
     await waitFor(() => expect(router.state.location.search).toBe("?q=%2304"))
     expect(search).toHaveValue("#04")
+  })
+
+  it("focuses on the / key of a Cyrillic layout that types a full stop", async () => {
+    renderApp("/list")
+    const search = await screen.findByRole("searchbox", {
+      name: "Search by ID, place or MGRS",
+    })
+    fireEvent.keyDown(document.body, { key: ".", code: "Slash" })
+    expect(search).toHaveFocus()
+    expect(search).toHaveValue("")
   })
 })
 

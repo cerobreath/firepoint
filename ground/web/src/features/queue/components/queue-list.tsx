@@ -1,10 +1,12 @@
 import { m } from "framer-motion"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { QueueFilter } from "@/config/paths"
+import { useKeyBindings } from "@/hooks/use-key-bindings"
 import { useNow } from "@/hooks/use-now"
+import { KEYMAP } from "@/lib/keymap"
 import { formatDecimalDegrees } from "@/utils/coordinates"
 
 import { useDelayedFlag } from "../hooks/use-delayed-flag"
@@ -30,12 +32,7 @@ const EMPTY_TEXT: Record<QueueFilter, string> = {
   rejected: "No rejected detections",
 }
 
-const isTypingTarget = (target: EventTarget | null) =>
-  target instanceof HTMLElement &&
-  (target.isContentEditable ||
-    !!target.closest(
-      "input, textarea, select, [contenteditable='true'], [role='menu'], [role='listbox'], [role='dialog'], .maplibregl-map"
-    ))
+const MAP_CANVAS = ".maplibregl-map"
 
 type QueueListProps = {
   entries: QueueEntry[]
@@ -115,27 +112,31 @@ export function QueueList({
       return next
     })
 
-  useEffect(() => {
-    const moveSelection = (event: KeyboardEvent) => {
-      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return
-      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
-        return
-      if (event.defaultPrevented || isTypingTarget(event.target)) return
-      const next = stepSelection(
-        items,
-        selectedKey,
-        event.key === "ArrowDown" ? 1 : -1
-      )
-      if (!next) return
-      event.preventDefault()
-      onSelect(next.candidateKey)
-      const row = rowRefs.current.get(next.id)
-      row?.scrollIntoView({ block: "nearest" })
-      if (listRef.current?.contains(document.activeElement)) row?.focus()
-    }
-    window.addEventListener("keydown", moveSelection)
-    return () => window.removeEventListener("keydown", moveSelection)
-  }, [items, selectedKey, onSelect])
+  const moveSelection = (step: 1 | -1) => {
+    const next = stepSelection(items, selectedKey, step)
+    if (!next) return
+    onSelect(next.candidateKey)
+    const row = rowRefs.current.get(next.id)
+    row?.scrollIntoView({ block: "nearest" })
+    if (listRef.current?.contains(document.activeElement)) row?.focus()
+  }
+  const canStep = (step: 1 | -1) =>
+    stepSelection(items, selectedKey, step) !== null
+
+  useKeyBindings([
+    {
+      keys: KEYMAP.selectNext,
+      run: () => moveSelection(1),
+      when: () => canStep(1),
+      ignoreInside: MAP_CANVAS,
+    },
+    {
+      keys: KEYMAP.selectPrevious,
+      run: () => moveSelection(-1),
+      when: () => canStep(-1),
+      ignoreInside: MAP_CANVAS,
+    },
+  ])
 
   if (entries.length === 0) {
     if (loadFailed)
