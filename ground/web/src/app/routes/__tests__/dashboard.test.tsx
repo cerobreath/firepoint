@@ -58,10 +58,11 @@ describe("map workspace golden path (queue-panel, queue-header, queue-tabs, queu
   it("selects the top row first and moves the selection to a clicked row", async () => {
     const { router } = renderApp()
     await waitFor(() => expect(rankOf(router)).toBe(SITE_A))
-    await waitFor(() =>
-      expect(
-        screen.getByRole("complementary", { name: "Detection detail" })
-      ).toHaveTextContent("#01"),
+    await waitFor(
+      () =>
+        expect(
+          screen.getByRole("complementary", { name: "Detection detail" })
+        ).toHaveTextContent("#01"),
       { timeout: 5000 }
     )
     const second = (await rows())[1]
@@ -74,6 +75,27 @@ describe("map workspace golden path (queue-panel, queue-header, queue-tabs, queu
       ).toHaveTextContent("#02")
     )
   })
+
+  it("keeps a confirmed detection selected while its undo window runs", async () => {
+    const { router } = renderApp()
+    await waitFor(() => expect(rankOf(router)).toBe(SITE_A))
+    const pane = () =>
+      screen.getByRole("complementary", { name: "Detection detail" })
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Confirm" }, { timeout: 5000 })
+    )
+    expect(
+      await screen.findByRole("button", { name: "Undo" })
+    ).toBeInTheDocument()
+    await waitFor(async () =>
+      expect((await rows())[0]).not.toHaveTextContent("Energy site A (synthetic)")
+    )
+    expect(rankOf(router)).toBe(SITE_A)
+    expect(
+      within(await queue()).queryByRole("button", { current: true })
+    ).toBeNull()
+    expect(pane()).toHaveTextContent("#01")
+  }, 15_000)
 
   it("expands a site group and lists its four detections", async () => {
     renderApp()
