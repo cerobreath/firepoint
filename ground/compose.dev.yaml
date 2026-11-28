@@ -8,6 +8,11 @@ services:
       FP_PUBLIC_ORIGIN: http://localhost:5173
       FP_DEV_INSECURE_COOKIES: "true"
       FP_ENTRA_MOCK: "true"
+      FP_ENTRA_TENANT_ID: ""
+      FP_ENTRA_CLIENT_ID: ""
+      FP_ENTRA_CLIENT_SECRET: ""
+      FP_ENTRA_REDIRECT_URI: ""
+      FP_ENTRA_EXTERNAL_TENANTS: ""
 
   web:
     image: node:24-slim

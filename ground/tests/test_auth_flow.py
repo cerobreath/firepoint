@@ -170,10 +170,14 @@ def test_nonce_mismatch_is_state_mismatch(harness):
 
 @pytest.mark.parametrize(
     "claims",
-    [{"aud": "someone-else"}, {"iss": "https://login.microsoftonline.com/common/v2.0"}, {"tid": "9f8e7d6c-5b4a-4321-8fed-cba987654321"}],
+    [{"aud": "someone-else"}, {"iss": "https://login.microsoftonline.com/common/v2.0"}],
 )
 def test_foreign_token_is_server_error(harness, claims):
     assert_failed(sign_in(harness, **claims), "server_error")
+
+
+def test_token_from_a_tenant_that_is_not_allowed_is_not_assigned(harness):
+    assert_failed(sign_in(harness, tid="9f8e7d6c-5b4a-4321-8fed-cba987654321"), "not_assigned")
 
 
 def test_token_endpoint_failure_is_server_error(harness):

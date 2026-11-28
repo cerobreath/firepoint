@@ -96,3 +96,14 @@ def test_operator_row_follows_entra_profile():
         assert dict(row) == {"name": "Renamed Operator", "email": "renamed@example.test"}
 
     run(scenario)
+
+
+def test_same_oid_from_another_tenant_gets_no_session():
+    async def scenario(store, pool):
+        who = operator()
+        assert await store.create_session(digest(new_secret()), who, 3600)
+        impostor = OperatorIdentity(oid=who.oid, tenant_id=uuid.uuid4(), name="Impostor", email=None, roles=who.roles)
+        assert not await store.create_session(digest(new_secret()), impostor, 3600)
+        assert await pool.fetchval("SELECT name FROM operators WHERE oid = $1", who.oid) == "Test Operator"
+
+    run(scenario)

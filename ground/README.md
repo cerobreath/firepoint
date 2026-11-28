@@ -179,7 +179,8 @@ browser ── Entra sign-in ──▶ GET /api/v1/auth/callback?code&state
 ### Register the app in Entra
 
 1. Entra admin center → App registrations → New registration. Supported account types: this organisational directory
-   only (single tenant). Redirect URI, platform **Web**: `https://<host>/api/v1/auth/callback`.
+   only (single tenant), or any organisational directory (multi-tenant, see below). Redirect URI, platform **Web**:
+   `https://<host>/api/v1/auth/callback`.
 2. Authentication → add a second Web redirect URI `https://<host>/sign-in` (the post-logout redirect has to be a
    registered redirect URI). Leave implicit grant (access and ID tokens) unchecked.
 3. Certificates & secrets → New client secret. Copy the secret **Value** straight into the deployment's secret store as
@@ -207,7 +208,9 @@ browser ── Entra sign-in ──▶ GET /api/v1/auth/callback?code&state
 | `FP_ENTRA_WRITER_ROLE` / `FP_ENTRA_READER_ROLE` | app role values mapped to review rights / read-only (default `Operator` / `Viewer`) |
 | `FP_SESSION_TTL_S` / `FP_SESSION_IDLE_TTL_S` | absolute and idle session lifetime (default 8 h / 1 h) |
 | `FP_DEV_INSECURE_COOKIES` | `true` only for plain `http://localhost` development: cookies lose `Secure` and the `__Host-` prefix |
-| `FP_ENTRA_AUTHORITY` | defaults to `https://login.microsoftonline.com`; change only for a sovereign cloud |
+| `FP_ENTRA_EXTERNAL_TENANTS` | empty: single tenant. `*`: any organisational directory. Comma-separated GUIDs: those tenants only. Personal Microsoft accounts are always refused |
+| `FP_ENTRA_EXTERNAL_ROLE` | `reader` (default) or `writer`: the rights of users from tenants other than `FP_ENTRA_TENANT_ID` |
+| `FP_ENTRA_AUTHORITY` | host only, defaults to `https://login.microsoftonline.com`; change only for a sovereign cloud. The `/organizations/v2.0` path is derived from `FP_ENTRA_EXTERNAL_TENANTS`, not set here |
 | `FP_OPERATOR_TOKENS` | static operator tokens for scripts and demos; leave empty to disable them |
 
 Start-up refuses a half-configured Entra setup: non-GUID tenant, missing secret, a non-https origin, or a redirect URI
@@ -216,12 +219,27 @@ origin: for local work either use `https://localhost:8443` (Caddy, no dev flag) 
 `FP_PUBLIC_ORIGIN=http://localhost:5173`, `FP_ENTRA_REDIRECT_URI=http://localhost:5173/api/v1/auth/callback` and
 `FP_DEV_INSECURE_COOKIES=true`, registering that redirect URI in Entra as well.
 
+### Multi-tenant sign-in
+
+With `FP_ENTRA_EXTERNAL_TENANTS` set, the API uses the `organizations` endpoints and accepts work or school accounts of
+other directories (the app registration must then allow "any organisational directory"). Validation follows Microsoft's
+multi-tenant rules ([access tokens, validate the issuer](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)):
+`tid` must be a GUID and an allowed tenant, `iss` must equal `https://login.microsoftonline.com/<tid>/v2.0`, the discovery
+issuer must be the `{tenantid}` template, and a signing key that carries an `issuer` may only sign for that issuer.
+
+App roles count only for users of `FP_ENTRA_TENANT_ID`. In a multi-tenant app the administrator of any other tenant
+controls role assignments in their own tenant, so a `roles` claim from there is ignored and the user gets
+`FP_ENTRA_EXTERNAL_ROLE`. With `*`, anyone who can create an Entra tenant can sign in with that role; list the tenant
+GUIDs instead when the audience is known. Guests invited into the home tenant sign in through their own tenant on the
+`organizations` endpoint, so they also get the external role.
+
 ### Security model
 
-- Identity is the Entra object ID (`oid`) of the configured tenant, never the e-mail or UPN, which can be reassigned.
-  The `operators` table is keyed by it and follows name and e-mail changes at every sign-in.
+- Identity is the Entra object ID (`oid`) bound to its tenant (`tid`), never the e-mail or UPN, which can be reassigned
+  or, in another tenant, unverified. The `operators` table is keyed by `oid`, records `tenant_id`, refuses a session when
+  the same `oid` arrives from another tenant, and follows name and e-mail changes at every sign-in.
 - ID token checks: RS256 only, key from the tenant's discovery JWKS, `iss` = the tenant issuer, `aud` = client ID
-  (single audience), `exp`/`nbf`/`iat` with 60 s leeway, `nonce` from the pending login, `tid` = configured tenant.
+  (single audience), `exp`/`nbf`/`iat` with 60 s leeway, `nonce` from the pending login, `tid` = configured tenant or an allowed external one.
 - JWKS and discovery: 2 s timeouts, 64 KiB response cap, one retry, refresh ahead of expiry in the background, last good
   copy kept through an Entra outage (JWKS up to 24 h), an unknown `kid` refetches at most every 30 s.
 - State and PKCE: 256-bit `state`, `nonce` and flow cookie, S256 challenge; the pending row is deleted on first use,

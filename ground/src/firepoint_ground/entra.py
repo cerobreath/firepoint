@@ -26,6 +26,8 @@ ID_TOKEN_ALGORITHM = "RS256"
 ID_TOKEN_LEEWAY_S = 60
 ID_TOKEN_REQUIRED_CLAIMS = ["exp", "iat", "nbf", "iss", "aud", "sub", "oid", "tid", "nonce"]
 SIGN_OUT_PATH = "/sign-in"
+TENANT_PLACEHOLDER = "{tenantid}"
+MULTI_TENANT_SEGMENT = "organizations"
 
 DOCUMENT_TIMEOUT = httpx.Timeout(2.0)
 TOKEN_TIMEOUT = httpx.Timeout(5.0, connect=2.0)
@@ -51,8 +53,18 @@ class InvalidIdTokenError(SignInError):
     pass
 
 
+class TenantNotAllowedError(InvalidIdTokenError):
+    code = "not_assigned"
+
+
 class NonceMismatchError(SignInError):
     code = "state_mismatch"
+
+
+@dataclass(frozen=True)
+class SigningKey:
+    jwk: jwt.PyJWK
+    issuer: str | None
 
 
 @dataclass(frozen=True)
@@ -77,6 +89,12 @@ def map_roles(app_roles: object, *, writer_role: str, reader_role: str) -> froze
     return frozenset()
 
 
+def roles_for(claims: dict[str, Any], settings: Settings) -> frozenset[str]:
+    if uuid.UUID(str(claims["tid"])) == uuid.UUID(settings.entra_tenant_id):
+        return map_roles(claims.get("roles"), writer_role=settings.entra_writer_role, reader_role=settings.entra_reader_role)
+    return frozenset({READER, WRITER}) if settings.entra_external_role == WRITER else frozenset({READER})
+
+
 def identity_from_claims(claims: dict[str, Any], settings: Settings) -> OperatorIdentity:
     oid = uuid.UUID(str(claims["oid"]))
     email = claims.get("email")
@@ -86,7 +104,7 @@ def identity_from_claims(claims: dict[str, Any], settings: Settings) -> Operator
         tenant_id=uuid.UUID(str(claims["tid"])),
         name=(name or f"operator-{str(oid)[-4:]}")[:200],
         email=email[:320] if isinstance(email, str) and email else None,
-        roles=map_roles(claims.get("roles"), writer_role=settings.entra_writer_role, reader_role=settings.entra_reader_role),
+        roles=roles_for(claims, settings),
     )
 
 
@@ -194,7 +212,10 @@ class EntraClient:
     def __init__(self, settings: Settings, http: httpx.AsyncClient | None = None, clock: Callable[[], float] = time.monotonic):
         self._s = settings
         self._http = http or httpx.AsyncClient(follow_redirects=False, headers={"accept": "application/json", "user-agent": "firepoint-ground"})
-        self._expected_issuer = f"{settings.entra_authority}/{settings.entra_tenant_id}/v2.0"
+        segment = MULTI_TENANT_SEGMENT if settings.entra_multi_tenant else settings.entra_tenant_id
+        self._discovery_url = f"{settings.entra_authority}/{segment}/v2.0/.well-known/openid-configuration"
+        tenant = TENANT_PLACEHOLDER if settings.entra_multi_tenant else settings.entra_tenant_id
+        self._expected_issuer = f"{settings.entra_authority}/{tenant}/v2.0"
         self._metadata = RefreshingDocument(
             "entra-metadata", self._load_metadata, ttl_s=24 * 3600, refresh_ahead_s=3600, max_stale_s=7 * 24 * 3600, clock=clock
         )
@@ -223,7 +244,7 @@ class EntraClient:
             raise ProviderUnavailableError(f"{type(e).__name__} fetching {urlsplit(url).path}") from e
 
     async def _load_metadata(self) -> ProviderMetadata:
-        doc = await self._get_document(f"{self._expected_issuer}/.well-known/openid-configuration")
+        doc = await self._get_document(self._discovery_url)
         if doc.get("issuer") != self._expected_issuer:
             raise ProviderUnavailableError("discovery issuer does not match the configured tenant")
         endpoints = {k: doc.get(k) for k in ("authorization_endpoint", "token_endpoint", "jwks_uri", "end_session_endpoint")}
@@ -234,22 +255,23 @@ class EntraClient:
                 raise ProviderUnavailableError(f"discovery {key} is not an https URL")
         return ProviderMetadata(issuer=self._expected_issuer, **endpoints)
 
-    async def _load_jwks(self) -> dict[str, jwt.PyJWK]:
+    async def _load_jwks(self) -> dict[str, SigningKey]:
         metadata = await self._metadata.get()
         doc = await self._get_document(metadata.jwks_uri)
-        keys: dict[str, jwt.PyJWK] = {}
+        keys: dict[str, SigningKey] = {}
         for raw in doc.get("keys") or []:
             if not isinstance(raw, dict) or raw.get("kty") != "RSA" or raw.get("use", "sig") != "sig" or not isinstance(raw.get("kid"), str):
                 continue
             try:
-                keys[raw["kid"]] = jwt.PyJWK(raw, algorithm=ID_TOKEN_ALGORITHM)
+                issuer = raw.get("issuer")
+                keys[raw["kid"]] = SigningKey(jwt.PyJWK(raw, algorithm=ID_TOKEN_ALGORITHM), issuer if isinstance(issuer, str) else None)
             except jwt.PyJWTError:
                 continue
         if not keys:
             raise ProviderUnavailableError("JWKS has no usable RS256 signing keys")
         return keys
 
-    async def _signing_key(self, kid: str) -> jwt.PyJWK:
+    async def _signing_key(self, kid: str) -> SigningKey:
         keys = await self._jwks.get()
         if kid not in keys:
             keys = await self._jwks.refresh(unless_younger_than_s=MISSING_KID_REFETCH_INTERVAL_S)
@@ -320,15 +342,21 @@ class EntraClient:
         kid = header.get("kid")
         if not isinstance(kid, str) or not kid:
             raise InvalidIdTokenError("no kid in header")
+        tid = _claimed_tenant(id_token)
+        if not self._s.tenant_allowed(tid):
+            raise TenantNotAllowedError("tid is not an allowed tenant")
         key = await self._signing_key(kid)
         metadata = await self._metadata.get()
+        expected_issuer = metadata.issuer.replace(TENANT_PLACEHOLDER, str(tid))
+        if key.issuer is not None and key.issuer.replace(TENANT_PLACEHOLDER, str(tid)) != expected_issuer:
+            raise InvalidIdTokenError("signing key is not scoped to the token issuer")
         try:
             claims = jwt.decode(
                 id_token,
-                key,
+                key.jwk,
                 algorithms=[ID_TOKEN_ALGORITHM],
                 audience=self._s.entra_client_id,
-                issuer=metadata.issuer,
+                issuer=expected_issuer,
                 leeway=ID_TOKEN_LEEWAY_S,
                 options={"require": ID_TOKEN_REQUIRED_CLAIMS, "strict_aud": True, "enforce_minimum_key_length": True},
             )
@@ -337,18 +365,26 @@ class EntraClient:
         if not hmac.compare_digest(str(claims["nonce"]).encode(), nonce.encode()):
             raise NonceMismatchError("nonce mismatch")
         try:
-            tenant_ok = uuid.UUID(str(claims["tid"])) == uuid.UUID(self._s.entra_tenant_id)
+            same_tenant = uuid.UUID(str(claims["tid"])) == tid
             uuid.UUID(str(claims["oid"]))
         except ValueError as e:
             raise InvalidIdTokenError("tid or oid is not a GUID") from e
-        if not tenant_ok:
-            raise InvalidIdTokenError("tid is not the configured tenant")
+        if not same_tenant:
+            raise InvalidIdTokenError("tid changed during validation")
         return claims
 
     async def sign_in(self, *, code: str, code_verifier: str, nonce: str) -> OperatorIdentity:
         id_token = await self.redeem_code(code, code_verifier)
         claims = await self.validate_id_token(id_token, nonce=nonce)
         return identity_from_claims(claims, self._s)
+
+
+def _claimed_tenant(id_token: str) -> uuid.UUID:
+    try:
+        unverified = jwt.decode(id_token, options={"verify_signature": False})
+        return uuid.UUID(str(unverified["tid"]))
+    except (jwt.PyJWTError, KeyError, ValueError) as e:
+        raise InvalidIdTokenError("tid is missing or not a GUID") from e
 
 
 def _token_error_summary(status_code: int, body: bytes) -> str:

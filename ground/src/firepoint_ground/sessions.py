@@ -107,13 +107,14 @@ class PgSessionStore:
             disabled = await conn.fetchval(
                 """INSERT INTO operators(oid, tenant_id, name, email) VALUES ($1, $2, $3, $4)
                    ON CONFLICT (oid) DO UPDATE SET name = EXCLUDED.name, email = EXCLUDED.email, last_login_at = now()
+                   WHERE operators.tenant_id = EXCLUDED.tenant_id
                    RETURNING disabled_at IS NOT NULL""",
                 who.oid,
                 who.tenant_id,
                 who.name,
                 who.email,
             )
-            if disabled:
+            if disabled is not False:
                 return False
             await conn.execute(
                 "INSERT INTO auth_sessions(id_hash, oid, roles, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4))",

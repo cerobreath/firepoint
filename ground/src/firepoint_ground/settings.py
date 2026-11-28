@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from functools import lru_cache
+from typing import Literal
 from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -39,6 +40,8 @@ class Settings(BaseSettings):
     entra_api_scope: str = ""
     entra_writer_role: str = "Operator"
     entra_reader_role: str = "Viewer"
+    entra_external_tenants: str = ""
+    entra_external_role: Literal["reader", "writer"] = "reader"
     session_ttl_s: int = Field(8 * 3600, ge=300, le=7 * 24 * 3600)
     session_idle_ttl_s: int = Field(3600, ge=60, le=7 * 24 * 3600)
     dev_insecure_cookies: bool = False
@@ -72,6 +75,24 @@ class Settings(BaseSettings):
     @property
     def entra_enabled(self) -> bool:
         return bool(self.entra_tenant_id and self.entra_client_id)
+
+    @property
+    def entra_any_tenant(self) -> bool:
+        return self.entra_external_tenants.strip() == ANY_TENANT
+
+    @property
+    def entra_multi_tenant(self) -> bool:
+        return bool(self.entra_external_tenants.strip())
+
+    def external_tenant_ids(self) -> frozenset[uuid.UUID]:
+        if self.entra_any_tenant:
+            return frozenset()
+        return frozenset(uuid.UUID(t.strip()) for t in self.entra_external_tenants.split(",") if t.strip())
+
+    def tenant_allowed(self, tid: uuid.UUID) -> bool:
+        if tid == PERSONAL_ACCOUNTS_TENANT:
+            return False
+        return tid == uuid.UUID(self.entra_tenant_id) or self.entra_any_tenant or tid in self.external_tenant_ids()
 
     @property
     def sign_in_enabled(self) -> bool:
@@ -116,6 +137,17 @@ class Settings(BaseSettings):
             raise ValueError("FP_ENTRA_REDIRECT_URI must be on FP_PUBLIC_ORIGIN, or the login cookie never reaches the callback")
         if not self.entra_authority.startswith("https://"):
             raise ValueError("FP_ENTRA_AUTHORITY must be https")
+        if _origin_of(self.entra_authority) != self.entra_authority:
+            raise ValueError(
+                "FP_ENTRA_AUTHORITY is the host only, e.g. https://login.microsoftonline.com; set FP_ENTRA_EXTERNAL_TENANTS for multi-tenant sign-in"
+            )
+        if self.entra_multi_tenant and not self.entra_any_tenant:
+            try:
+                tenants = self.external_tenant_ids()
+            except ValueError as e:
+                raise ValueError(f"FP_ENTRA_EXTERNAL_TENANTS must be {ANY_TENANT} or a comma-separated list of tenant GUIDs") from e
+            if PERSONAL_ACCOUNTS_TENANT in tenants:
+                raise ValueError("FP_ENTRA_EXTERNAL_TENANTS must not include the personal Microsoft accounts tenant")
         if self.session_idle_ttl_s > self.session_ttl_s:
             raise ValueError("FP_SESSION_IDLE_TTL_S must not exceed FP_SESSION_TTL_S")
         return self
@@ -128,6 +160,10 @@ class Settings(BaseSettings):
                 raise ValueError("FP_OPERATOR_TOKENS entries must be name:token with a token of >= 16 chars")
             out[token] = name
         return out
+
+
+ANY_TENANT = "*"
+PERSONAL_ACCOUNTS_TENANT = uuid.UUID("9188040d-6c67-4c5b-b112-36a304b66dad")
 
 
 def _origin_of(url: str) -> str:
