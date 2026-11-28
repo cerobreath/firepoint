@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import type { Evidence } from "@/types/api"
 
 import { crossFade } from "./detail-motion"
+import type { CropExpiredHandler } from "./evidence-crop"
 import { EvidenceList } from "./evidence-list"
 import { EvidenceSwimlane } from "./evidence-swimlane"
 
@@ -26,11 +27,13 @@ const NEXT_VIEW: Record<EvidenceView, EvidenceView> = {
 type EvidenceSectionProps = {
   evidence: Evidence[]
   initiallyHidden?: boolean
+  onCropExpired: CropExpiredHandler
 }
 
 export function EvidenceSection({
   evidence,
   initiallyHidden = false,
+  onCropExpired,
 }: EvidenceSectionProps) {
   const [view, setView] = useState<EvidenceView>(
     initiallyHidden ? "hidden" : "timeline"
@@ -61,7 +64,7 @@ export function EvidenceSection({
             {view === "timeline" ? (
               <EvidenceSwimlane evidence={evidence} />
             ) : (
-              <EvidenceList evidence={evidence} />
+              <EvidenceList evidence={evidence} onCropExpired={onCropExpired} />
             )}
           </m.div>
         )}

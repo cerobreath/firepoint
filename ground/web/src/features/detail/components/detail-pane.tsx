@@ -11,6 +11,7 @@ import { isNotFound } from "@/lib/api-error"
 import { DURATION, productive } from "@/lib/motion"
 import type { CandidateDetailProperties } from "@/types/api"
 
+import { useCropRefresh } from "../hooks/use-crop-refresh"
 import { useDecision } from "../hooks/use-decision"
 import { useDecisionShortcuts } from "../hooks/use-decision-shortcuts"
 import { useDelayedFlag } from "../hooks/use-delayed-flag"
@@ -139,6 +140,7 @@ function CandidateView({
 }: CandidateViewProps) {
   const now = useNow(LABEL_REFRESH_MS)
   const decision = useDecision({ candidateKey, candidate, refetch })
+  const refreshCrop = useCropRefresh(refetch)
   const merged = !candidate.active
   const reviewable = canReview && !merged
 
@@ -174,6 +176,7 @@ function CandidateView({
         <EvidenceSection
           evidence={candidate.evidence}
           initiallyHidden={merged}
+          onCropExpired={refreshCrop}
         />
         <AnimatePresence initial={false}>
           {showContext && (

@@ -207,6 +207,75 @@ describe("DetailPane pending (detail-header, status-line, spec-grid, evidence-se
   })
 })
 
+describe("DetailPane thermal crop (evidence-crop)", () => {
+  const FIRST_CROP = "https://storage.example.org/crops/first.jpg"
+  const FRESH_CROP = "https://storage.example.org/crops/fresh.jpg"
+  const CROP_NAME = "Thermal crop, fp-edge-01 19:22 UTC"
+
+  const addGroundCrop = () => {
+    const props = candidateOfRank(1).properties
+    const ground = createThermalEvidence({
+      observed_at: "2026-11-28T19:22:00+00:00",
+      crop_url: FIRST_CROP,
+      attrs: { label: "hotspot", verified: "static" },
+    })
+    props.evidence = [...props.evidence, ground]
+    props.sensors = [...props.sensors, "thermal-ground"]
+    return ground
+  }
+
+  const openList = async () => {
+    await screen.findByRole("list", { name: "Ground observations" })
+    await userEvent.click(screen.getByRole("button", { name: "Show list" }))
+  }
+
+  it("opens the crop large with its caption and returns focus on Esc", async () => {
+    addGroundCrop()
+    renderPane(1)
+    await openList()
+    const trigger = await screen.findByRole("button", {
+      name: `Enlarge ${CROP_NAME}`,
+    })
+    await userEvent.click(trigger)
+    const dialog = await screen.findByRole("dialog")
+    expect(
+      within(dialog).getByRole("img", { name: CROP_NAME })
+    ).toHaveAttribute("src", FIRST_CROP)
+    expect(
+      within(dialog).getByText(
+        "Thermal ground · fp-edge-01 · 19:22 UTC · Hotspot · Static"
+      )
+    ).toBeInTheDocument()
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    )
+    expect(trigger).toHaveFocus()
+  })
+
+  it("refetches the detail once when the presigned crop expires", async () => {
+    const ground = addGroundCrop()
+    renderPane(1)
+    await openList()
+    const expired = await screen.findByRole("img", { name: CROP_NAME })
+    ground.crop_url = FRESH_CROP
+    fireEvent.error(expired)
+    expect(screen.getByText("Image expired, reloading…")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByRole("img", { name: CROP_NAME })).toHaveAttribute(
+        "src",
+        FRESH_CROP
+      )
+    )
+    expect(
+      screen.queryByText("Image expired, reloading…")
+    ).not.toBeInTheDocument()
+
+    fireEvent.error(screen.getByRole("img", { name: CROP_NAME }))
+    expect(screen.getByText("Image unavailable")).toBeInTheDocument()
+  })
+})
+
 describe("DetailPane states from data (review-history, decision-footer)", () => {
   it("renders a confirmed detection with history and reopen", async () => {
     decide(1, "confirmed", "Denys Lysenok")

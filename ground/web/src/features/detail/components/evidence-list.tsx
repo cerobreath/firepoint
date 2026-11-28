@@ -13,6 +13,7 @@ import {
 } from "../utils/evidence-format"
 import { formatObservedAt, formatUtcClock } from "../utils/timeline"
 
+import { type CropExpiredHandler, EvidenceCrop } from "./evidence-crop"
 import { SensorGlyph } from "./glyphs"
 
 function SatelliteRow({ evidence }: { evidence: Evidence }) {
@@ -36,17 +37,27 @@ function SatelliteRow({ evidence }: { evidence: Evidence }) {
   )
 }
 
-function GroundRow({ lead, count }: { lead: Evidence; count: number }) {
+const hasCrop = (
+  evidence: Evidence
+): evidence is Evidence & { crop_url: string } => evidence.crop_url !== null
+
+type GroundRowProps = {
+  lead: Evidence
+  count: number
+  onCropExpired: CropExpiredHandler
+}
+
+function GroundRow({ lead, count, onCropExpired }: GroundRowProps) {
   const verdict = groundVerdict(lead)
   const measures = groundMeasures(lead)
   const earlier = count - 1
   return (
     <li className="flex gap-3 border-t border-hairline pt-1.5">
-      {lead.crop_url ? (
-        <img
-          src={lead.crop_url}
-          alt={`Thermal crop, ${groundSource(lead)} ${formatUtcClock(lead.observed_at)} UTC`}
-          className="h-[72px] w-24 shrink-0 rounded-[2px] border border-hairline object-cover"
+      {hasCrop(lead) ? (
+        <EvidenceCrop
+          key={lead.crop_url}
+          evidence={lead}
+          onExpired={onCropExpired}
         />
       ) : (
         <div className="flex h-[72px] w-24 shrink-0 items-center justify-center rounded-[2px] border border-hairline text-[13px] text-text-2">
@@ -75,7 +86,12 @@ function GroundRow({ lead, count }: { lead: Evidence; count: number }) {
   )
 }
 
-export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
+type EvidenceListProps = {
+  evidence: Evidence[]
+  onCropExpired: CropExpiredHandler
+}
+
+export function EvidenceList({ evidence, onCropExpired }: EvidenceListProps) {
   const satellite = newestFirst(evidence.filter((item) => !isGround(item)))
   const ground = groupGroundEvidence(evidence.filter(isGround))
   return (
@@ -84,7 +100,12 @@ export function EvidenceList({ evidence }: { evidence: Evidence[] }) {
         <SatelliteRow key={item.evidence_id} evidence={item} />
       ))}
       {ground.map(({ lead, count }) => (
-        <GroundRow key={lead.evidence_id} lead={lead} count={count} />
+        <GroundRow
+          key={lead.evidence_id}
+          lead={lead}
+          count={count}
+          onCropExpired={onCropExpired}
+        />
       ))}
     </ul>
   )
