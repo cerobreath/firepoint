@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import uuid
 from functools import lru_cache
+from urllib.parse import urlsplit
 
-from pydantic import SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -28,6 +30,20 @@ class Settings(BaseSettings):
     operator_tokens: SecretStr = SecretStr("")
     public_read: bool = False
 
+    public_origin: str = ""
+    entra_authority: str = "https://login.microsoftonline.com"
+    entra_tenant_id: str = ""
+    entra_client_id: str = ""
+    entra_client_secret: SecretStr = SecretStr("")
+    entra_redirect_uri: str = ""
+    entra_api_scope: str = ""
+    entra_writer_role: str = "Operator"
+    entra_reader_role: str = "Viewer"
+    session_ttl_s: int = Field(8 * 3600, ge=300, le=7 * 24 * 3600)
+    session_idle_ttl_s: int = Field(3600, ge=60, le=7 * 24 * 3600)
+    dev_insecure_cookies: bool = False
+    entra_mock: bool = False
+
     max_batch_items: int = 500
     max_body_bytes: int = 8 * 1024 * 1024
     max_crop_bytes: int = 64_000
@@ -41,10 +57,61 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
-    @field_validator("s3_public_endpoint")
+    @field_validator("s3_public_endpoint", "public_origin", "entra_authority")
     @classmethod
     def _strip(cls, v: str) -> str:
-        return v.rstrip("/")
+        return v.strip().rstrip("/")
+
+    @property
+    def entra_enabled(self) -> bool:
+        return bool(self.entra_tenant_id and self.entra_client_id)
+
+    @property
+    def sign_in_enabled(self) -> bool:
+        return self.entra_enabled or self.entra_mock
+
+    @model_validator(mode="after")
+    def _check_entra(self) -> Settings:
+        if self.dev_insecure_cookies and not _is_plain_http_localhost(self.public_origin):
+            raise ValueError("FP_DEV_INSECURE_COOKIES is only allowed with FP_PUBLIC_ORIGIN=http://localhost[:port]")
+        if self.entra_mock:
+            if self.entra_enabled:
+                raise ValueError("FP_ENTRA_MOCK cannot be combined with a real Entra tenant")
+            if not self.dev_insecure_cookies:
+                raise ValueError("FP_ENTRA_MOCK needs FP_DEV_INSECURE_COOKIES=true and FP_PUBLIC_ORIGIN=http://localhost[:port]")
+        if not self.entra_enabled:
+            if self.entra_tenant_id or self.entra_client_id:
+                raise ValueError("set both FP_ENTRA_TENANT_ID and FP_ENTRA_CLIENT_ID, or neither")
+            return self
+        try:
+            self.entra_tenant_id = str(uuid.UUID(self.entra_tenant_id))
+        except ValueError as e:
+            raise ValueError("FP_ENTRA_TENANT_ID must be the directory (tenant) GUID") from e
+        missing = [
+            name
+            for name, value in (
+                ("FP_ENTRA_CLIENT_SECRET", self.entra_client_secret.get_secret_value()),
+                ("FP_ENTRA_REDIRECT_URI", self.entra_redirect_uri),
+                ("FP_PUBLIC_ORIGIN", self.public_origin),
+            )
+            if not value
+        ]
+        if missing:
+            raise ValueError(f"Entra sign-in needs {', '.join(missing)}")
+        self.public_origin = self.public_origin.lower()
+        if _origin_of(self.public_origin) != self.public_origin:
+            raise ValueError("FP_PUBLIC_ORIGIN must be scheme://host[:port] with no path")
+        if self.public_origin.endswith((":443", ":80")):
+            raise ValueError("FP_PUBLIC_ORIGIN must omit the default port: browsers send Origin without it")
+        if not self.public_origin.startswith("https://") and not self.dev_insecure_cookies:
+            raise ValueError("FP_PUBLIC_ORIGIN must be https (or http://localhost with FP_DEV_INSECURE_COOKIES=true)")
+        if _origin_of(self.entra_redirect_uri).lower() != self.public_origin:
+            raise ValueError("FP_ENTRA_REDIRECT_URI must be on FP_PUBLIC_ORIGIN, or the login cookie never reaches the callback")
+        if not self.entra_authority.startswith("https://"):
+            raise ValueError("FP_ENTRA_AUTHORITY must be https")
+        if self.session_idle_ttl_s > self.session_ttl_s:
+            raise ValueError("FP_SESSION_IDLE_TTL_S must not exceed FP_SESSION_TTL_S")
+        return self
 
     def operators(self) -> dict[str, str]:
         out: dict[str, str] = {}
@@ -54,6 +121,18 @@ class Settings(BaseSettings):
                 raise ValueError("FP_OPERATOR_TOKENS entries must be name:token with a token of >= 16 chars")
             out[token] = name
         return out
+
+
+def _origin_of(url: str) -> str:
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.netloc:
+        return ""
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _is_plain_http_localhost(origin: str) -> bool:
+    parts = urlsplit(origin)
+    return parts.scheme == "http" and parts.hostname in {"localhost", "127.0.0.1", "::1"}
 
 
 @lru_cache

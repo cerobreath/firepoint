@@ -14,11 +14,17 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Scope
 
 from . import __version__, bus, service
 from .auth import DeviceAuth, OperatorAuth, Principal, bearer
+from .auth_routes import NO_STORE, build_auth_router
 from .db import create_pool
+from .entra import EntraClient
+from .mock_entra import MockEntraClient
 from .schemas import BatchReply, EvidenceBatch, ImportReply, ReviewIn, ReviewOut, ScreenImport
+from .sessions import WRITER, CookieNames, PgSessionStore, SessionStore
 from .settings import Settings, get_settings
 from .storage import ObjectStore
 
@@ -30,6 +36,29 @@ SSE_CLIENTS = Gauge("fp_sse_clients", "Connected SSE clients")
 SSE_DROPPED = Counter("fp_sse_dropped_clients_total", "SSE clients dropped for being too slow")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+SESSION_PURGE_INTERVAL_S = 600.0
+
+
+class SinglePageApp(StaticFiles):
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        try:
+            return await super().get_response(path, scope)
+        except StarletteHTTPException as e:
+            client_route = e.status_code == 404 and not path.startswith("api/") and "." not in path.rsplit("/", 1)[-1]
+            if not client_route:
+                raise
+            return await super().get_response("index.html", scope)
+
+
+async def purge_expired_sessions(store: SessionStore, idle_ttl_s: int) -> None:
+    while True:
+        try:
+            removed = await store.purge_expired(idle_ttl_s)
+            if removed:
+                log.info("expired auth rows purged", extra={"rows": removed})
+        except Exception:
+            log.exception("auth purge failed")
+        await asyncio.sleep(SESSION_PURGE_INTERVAL_S)
 
 
 class Broadcaster:
@@ -73,10 +102,23 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     sub = await app.state.nc.subscribe(f"{bus.SUBJECT_ROOT}.>", cb=on_msg)
     relay = bus.OutboxRelay(app.state.pool, app.state.js, s.database_url)
     relay_task = asyncio.create_task(relay.run(), name="outbox-relay")
-    log.info("api ready", extra={"version": __version__})
+    purge_task: asyncio.Task | None = None
+    if app.state.entra is not None:
+        app.state.session_store = PgSessionStore(app.state.pool)
+        app.state.operator_auth.sessions = app.state.session_store
+        purge_task = asyncio.create_task(purge_expired_sessions(app.state.session_store, s.session_idle_ttl_s), name="auth-purge")
+    if s.entra_mock:
+        log.warning("mock sign-in is on: every visitor becomes Demo Operator", extra={"event": "auth.mock"})
+    log.info("api ready", extra={"version": __version__, "entra": app.state.entra is not None})
     try:
         yield
     finally:
+        if purge_task is not None:
+            purge_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await purge_task
+        if app.state.entra is not None:
+            await app.state.entra.aclose()
         relay.stop()
         await relay_task
         await sub.unsubscribe()
@@ -101,7 +143,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Fire Point ground station", version=__version__, lifespan=lifespan)
     app.state.settings = s
     app.state.device_auth = DeviceAuth()
-    app.state.operator_auth = OperatorAuth(s.operators(), s.public_read)
+    app.state.operator_auth = OperatorAuth(
+        s.operators(), s.public_read, cookies=CookieNames.for_settings(s.dev_insecure_cookies), public_origin=s.public_origin, idle_ttl_s=s.session_idle_ttl_s
+    )
+    app.state.entra = EntraClient(s) if s.entra_enabled else MockEntraClient() if s.entra_mock else None
+    app.state.session_store = None
 
     @app.middleware("http")
     async def observe(request: Request, call_next):
@@ -119,11 +165,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response.headers["x-request-id"] = rid
         return response
 
-    def reader(request: Request) -> Principal:
-        return request.app.state.operator_auth.require(request, write=False)
+    async def reader(request: Request) -> Principal:
+        return await request.app.state.operator_auth.require(request, write=False)
 
-    def writer(request: Request) -> Principal:
-        return request.app.state.operator_auth.require(request, write=True)
+    async def writer(request: Request) -> Principal:
+        return await request.app.state.operator_auth.require(request, write=True)
+
+    async def signed_in(who: Principal = Depends(reader)) -> Principal:
+        if who.kind != "operator":
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "operator sign-in required", headers={"WWW-Authenticate": "Bearer"})
+        return who
 
 
     @app.get("/healthz", include_in_schema=False)
@@ -220,8 +271,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return await service.stats(request.app.state.pool)
 
     @app.get("/api/v1/whoami")
-    async def whoami(who: Principal = Depends(reader)):
-        return {"kind": who.kind, "name": who.name, "can_review": who.kind == "operator"}
+    async def whoami(who: Principal = Depends(signed_in)):
+        body = {"name": who.name, "email": who.email, "roles": sorted(who.roles), "via": who.via, "kind": who.kind, "can_review": WRITER in who.roles}
+        return JSONResponse(body, headers=NO_STORE)
+
+    app.include_router(build_auth_router(s))
 
 
     @app.get("/api/v1/stream")
@@ -249,5 +303,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
-    app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="dashboard")
+    app.mount("/", SinglePageApp(directory=STATIC_DIR, html=True, check_dir=False), name="dashboard")
     return app
