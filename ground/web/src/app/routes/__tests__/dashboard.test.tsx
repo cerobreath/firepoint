@@ -58,16 +58,21 @@ describe("map workspace golden path (queue-panel, queue-header, queue-tabs, queu
   it("selects the top row first and moves the selection to a clicked row", async () => {
     const { router } = renderApp()
     await waitFor(() => expect(rankOf(router)).toBe(SITE_A))
-    expect(await screen.findByLabelText("Candidate detail")).toHaveTextContent(
-      "#1"
+    await waitFor(() =>
+      expect(
+        screen.getByRole("complementary", { name: "Detection detail" })
+      ).toHaveTextContent("#01"),
+      { timeout: 5000 }
     )
     const second = (await rows())[1]
     await userEvent.click(second)
     expect(rankOf(router)).toBe(candidateKeyOf("75fd8514", 2))
     expect(second).toHaveAttribute("aria-current", "true")
-    expect(
-      await screen.findByText(/^#2 /, { selector: "[data-slot=card-title]" })
-    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.getByRole("complementary", { name: "Detection detail" })
+      ).toHaveTextContent("#02")
+    )
   })
 
   it("expands a site group and lists its four detections", async () => {

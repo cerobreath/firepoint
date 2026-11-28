@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 import { useAppTheme } from "@/hooks/use-app-theme"
 import { useShouldReduceMotion } from "@/hooks/use-should-reduce-motion"
+import { storeMapViewport } from "@/lib/map-viewport"
 import { DURATION } from "@/lib/motion"
 import type { Candidate, Surface } from "@/types/api"
 import type { CoordinateFormat } from "@/utils/coordinates"
@@ -149,6 +150,15 @@ export function SituationMap({
     instance.on("move", syncView)
     instance.on("resize", syncView)
     instance.on("zoomend", syncResolution)
+    instance.on("moveend", () => {
+      const bounds = instance.getBounds()
+      storeMapViewport([
+        bounds.getWest(),
+        bounds.getSouth(),
+        bounds.getEast(),
+        bounds.getNorth(),
+      ])
+    })
     instance.on("mousemove", (event: MapMouseEvent) =>
       setCursor({ lng: event.lngLat.lng, lat: event.lngLat.lat })
     )

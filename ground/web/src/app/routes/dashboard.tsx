@@ -1,9 +1,6 @@
-import { PanelRightClose, PanelRightOpen } from "lucide-react"
 import { useCallback, useEffect, useMemo } from "react"
 
-import { Button } from "@/components/ui/button"
-import { canReview } from "@/features/auth/utils/roles"
-import { CandidateDetail } from "@/features/candidates/components/candidate-detail"
+import { DetailPane } from "@/features/detail/components/detail-pane"
 import { SituationMap } from "@/features/map/components/situation-map"
 import {
   type QueueCounts,
@@ -12,100 +9,13 @@ import {
 import { useWorkspaceParams } from "@/features/queue/hooks/use-workspace-params"
 import {
   buildQueueEntries,
-  formatRank,
   leadOf,
 } from "@/features/queue/utils/queue-entries"
-import {
-  PANEL_WIDTH_PX,
-  PANEL_WIDTH_TRANSITION_CLASS,
-  RAIL_WIDTH_PX,
-} from "@/features/queue/utils/queue-motion"
 import { useSearchQuery } from "@/hooks/use-search-query"
-import { useWhoami } from "@/lib/api/auth/get-whoami"
-import { useCandidate } from "@/lib/api/candidates/get-candidate"
 import { useCandidates } from "@/lib/api/candidates/get-candidates"
 import { useStats } from "@/lib/api/stats/get-stats"
 import { useSurface } from "@/lib/api/surface/get-surface"
-import { cn } from "@/lib/utils"
 import type { Candidate, Stats } from "@/types/api"
-
-type DetailColumnProps = {
-  candidateKey: string | null
-  collapsed: boolean
-  onCollapsedChange: (collapsed: boolean) => void
-  onSelectCandidate: (key: string) => void
-}
-
-const railButtonClass =
-  "size-6 rounded-xs border-hairline bg-transparent text-text-2 dark:bg-transparent"
-
-function LegacyDetailColumn({
-  candidateKey,
-  collapsed,
-  onCollapsedChange,
-}: DetailColumnProps) {
-  const whoami = useWhoami()
-  const candidate = useCandidate({
-    candidateKey: candidateKey ?? "",
-    queryConfig: { enabled: !!candidateKey },
-  })
-  const showRail = collapsed || !candidateKey
-  const rank = candidate.data?.properties.rank
-  return (
-    <aside
-      aria-label="Detection detail"
-      style={{ width: showRail ? RAIL_WIDTH_PX : PANEL_WIDTH_PX }}
-      className={cn(
-        "flex h-full shrink-0 flex-col overflow-hidden border-l border-hairline bg-surface-1",
-        PANEL_WIDTH_TRANSITION_CLASS
-      )}
-    >
-      {showRail ? (
-        <div className="flex flex-col items-center gap-2 pt-3">
-          <Button
-            type="button"
-            variant="outline"
-            size="icon-xs"
-            onClick={() => onCollapsedChange(false)}
-            disabled={!candidateKey}
-            aria-label="Expand detail"
-            className={railButtonClass}
-          >
-            <PanelRightOpen className="size-3.5" />
-          </Button>
-          {rank !== undefined && (
-            <span className="text-[13px] leading-4 text-text-2 tabular-nums">
-              {formatRank(rank)}
-            </span>
-          )}
-        </div>
-      ) : (
-        <div className="flex min-h-0 w-[360px] flex-1 flex-col">
-          <div className="flex h-12 shrink-0 items-center justify-end px-4">
-            <Button
-              type="button"
-              variant="outline"
-              size="icon-xs"
-              onClick={() => onCollapsedChange(true)}
-              aria-label="Collapse detail"
-              className={railButtonClass}
-            >
-              <PanelRightClose className="size-3.5" />
-            </Button>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            {candidateKey && (
-              <CandidateDetail
-                candidateKey={candidateKey}
-                canReview={canReview(whoami.data)}
-              />
-            )}
-          </div>
-        </div>
-      )}
-    </aside>
-  )
-}
 
 const countsOf = (
   stats: Stats | undefined,
@@ -188,7 +98,7 @@ export default function DashboardRoute() {
           onSelect={open}
         />
       </section>
-      <LegacyDetailColumn
+      <DetailPane
         candidateKey={workspace.candidate}
         collapsed={workspace.paneCollapsed}
         onCollapsedChange={(paneCollapsed) => update({ paneCollapsed })}

@@ -3,6 +3,7 @@ import { useId } from "react"
 import { Button } from "@/components/ui/button"
 import { Textarea } from "@/components/ui/textarea"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
+import { useDecisionInProgress } from "@/lib/decision-activity"
 
 import { REJECT_REASONS, type RejectReason } from "../utils/review-status"
 
@@ -31,6 +32,7 @@ export function RejectForm({
   onCancel,
 }: RejectFormProps) {
   const titleId = useId()
+  useDecisionInProgress(true)
   return (
     <section aria-labelledby={titleId} className="flex flex-col gap-4">
       <h3
