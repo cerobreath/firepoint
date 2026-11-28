@@ -18,6 +18,7 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import { DEFAULT_COLOR_SCHEME, THEME_STORAGE_KEY } from "@/hooks/use-app-theme"
 import { useOperatorToken } from "@/lib/auth"
 import { openEventStream, type StreamEvent } from "@/lib/event-stream"
+import { MotionProvider } from "@/lib/motion-provider"
 import { queryConfig } from "@/lib/react-query"
 
 type LiveState = "connecting" | "live" | "reconnecting"
@@ -86,10 +87,12 @@ export function AppProvider({
       storageKey={THEME_STORAGE_KEY}
     >
       <QueryClientProvider client={client}>
-        <TooltipProvider>
-          <LiveSync>{children}</LiveSync>
-          <Toaster position="bottom-right" />
-        </TooltipProvider>
+        <MotionProvider>
+          <TooltipProvider>
+            <LiveSync>{children}</LiveSync>
+            <Toaster position="bottom-right" />
+          </TooltipProvider>
+        </MotionProvider>
       </QueryClientProvider>
     </ThemeProvider>
   )
