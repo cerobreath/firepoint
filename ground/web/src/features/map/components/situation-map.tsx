@@ -89,7 +89,7 @@ const groundNodeElement = (
   const element = document.createElement("button")
   element.type = "button"
   element.setAttribute("aria-label", `Ground node ${label}, open live camera`)
-  element.style.cssText = `display:flex;align-items:center;gap:4px;background:none;border:0;padding:0;cursor:pointer;opacity:${online ? 1 : 0.5}`
+  element.style.cssText = `display:flex;flex-direction:row-reverse;align-items:center;gap:4px;background:none;border:0;padding:0;cursor:pointer;z-index:0;opacity:${online ? 1 : 0.5}`
   element.innerHTML = CROSS_GLYPH
   const plate = document.createElement("span")
   plate.textContent = label
@@ -452,8 +452,8 @@ export function SituationMap({
         element: groundNodeElement(label, online, () =>
           navigate(paths.camera.getHref(id))
         ),
-        anchor: "left",
-        offset: [-10, 0],
+        anchor: "right",
+        offset: [10, 0],
       })
         .setLngLat([site.lon, site.lat])
         .addTo(map)

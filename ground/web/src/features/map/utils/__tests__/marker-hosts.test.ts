@@ -33,3 +33,14 @@ describe("MarkerHosts", () => {
     expect(hosts.elementFor("gone")).not.toBe(gone)
   })
 })
+
+describe("MarkerHosts across map instances", () => {
+  it("moves markers to a new map even when the old one was never detached", () => {
+    const hosts = new MarkerHosts()
+    const element = hosts.elementFor("a")
+    hosts.place(map(), [{ key: "a", lngLat: [30, 50], raised: false }])
+    element.remove()
+    hosts.place(map(), [{ key: "a", lngLat: [30, 50], raised: false }])
+    expect(element.isConnected).toBe(true)
+  })
+})
