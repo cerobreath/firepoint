@@ -547,3 +547,39 @@ def test_camera_bumped_to_a_new_rest_position_keeps_alert_regions(tmp_path):
     node, alerts = _run_node(tmp_path / "all", frames)
     assert node.camera_moves == 1 and before_bump
     assert len(alerts) == len(before_bump), [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
+
+
+def _pair_walking_right(rng, second_value, gap):
+    frames = []
+    for i in range(60):
+        f = scene(rng)
+        _person(f, 60 + 5 * i, 150, 215)
+        _person(f, 60 + 5 * i, 150 + 80 + gap, second_value)
+        frames.append(f)
+    return frames
+
+
+def test_two_people_walking_side_by_side_both_alert(tmp_path):
+    rng = np.random.default_rng(49)
+    node, alerts = _run_node(tmp_path, _pair_walking_right(rng, 155, 30))
+    assert len(_moving_alerts(alerts)) == 2 and node.suppressed_reflection == 0, [(a.attrs["bbox_xywh"], a.magnitude) for a in alerts]
+
+
+def test_faint_same_direction_reflection_is_suppressed(tmp_path):
+    rng = np.random.default_rng(50)
+    node, alerts = _run_node(tmp_path, _pair_walking_right(rng, 122, 30))
+    assert len(_moving_alerts(alerts)) == 1 and node.suppressed_reflection == 1, [(a.attrs["bbox_xywh"], a.magnitude) for a in alerts]
+
+
+def test_fire_started_where_an_intruder_was_alerted_still_alerts(tmp_path):
+    rng = np.random.default_rng(51)
+    frames = []
+    for i in range(110):
+        f = scene(rng)
+        _person(f, 40 + 6 * i if i < 90 else 600, 200)
+        if i >= 40:
+            f[250:280, 70:100] = 250
+        frames.append(f)
+    _node, alerts = _run_node(tmp_path, frames)
+    fire = [a for a in alerts if a.attrs["verified"] != "moving"]
+    assert len(_moving_alerts(alerts)) == 1 and len(fire) == 1, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]

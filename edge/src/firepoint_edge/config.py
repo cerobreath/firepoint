@@ -81,6 +81,7 @@ class EdgeConfig:
     imprint_max_contrast_ratio: float = 0.8
     standing_mover_max_contrast_ratio: float = 1.1
     reflection_ratio: float = 0.6
+    reflection_ratio_same_direction: float = 0.35
     reflection_corr: float = 0.8
     reflection_wait_s: float = 2.0
     settle_s: float = 2.0
@@ -133,6 +134,7 @@ def load(path: Path) -> EdgeConfig:
         "imprint_max_contrast_ratio",
         "standing_mover_max_contrast_ratio",
         "reflection_ratio",
+        "reflection_ratio_same_direction",
         "reflection_corr",
         "reflection_wait_s",
         "ignore_zones",
@@ -169,6 +171,7 @@ def load(path: Path) -> EdgeConfig:
         imprint_max_contrast_ratio=float(raw.get("imprint_max_contrast_ratio", 0.8)),
         standing_mover_max_contrast_ratio=float(raw.get("standing_mover_max_contrast_ratio", 1.1)),
         reflection_ratio=float(raw.get("reflection_ratio", 0.6)),
+        reflection_ratio_same_direction=float(raw.get("reflection_ratio_same_direction", 0.35)),
         reflection_corr=float(raw.get("reflection_corr", 0.8)),
         reflection_wait_s=float(raw.get("reflection_wait_s", 2.0)),
         ignore_zones=tuple(tuple(int(v) for v in z) for z in raw.get("ignore_zones", [])),

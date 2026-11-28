@@ -7,6 +7,7 @@ import signal
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -26,6 +27,14 @@ from .sync import Syncer
 from .tracker import Track, Tracker, overlap_of_smaller, shift_box
 
 log = logging.getLogger(__name__)
+
+
+@dataclass
+class AlertRegion:
+    bbox: tuple[int, int, int, int]
+    last_seen: float
+    moving: bool
+    peak_z: float
 
 
 class Occupancy(NamedTuple):
@@ -63,23 +72,24 @@ def cooling_trend(tr: Track, window_s: float) -> float | None:
     return float(np.expm1(slope * window_s))
 
 
-def velocity_corr(a: Track, b: Track, window_s: float = 3.0) -> float:
+MIRRORED_MARGIN = 0.2
+
+
+def motion_coupling(a: Track, b: Track, window_s: float = 3.0) -> tuple[float, float]:
     ta = {round(h[0], 2): (h[2], h[3]) for h in a.hist}
     tb = {round(h[0], 2): (h[2], h[3]) for h in b.hist}
     common = sorted(t for t in ta if t in tb and t >= max(ta) - window_s)
     if len(common) < 6:
-        return 0.0
+        return 0.0, 0.0
     va = np.diff(np.array([ta[t] for t in common]), axis=0)
     vb = np.diff(np.array([tb[t] for t in common]), axis=0)
     speed_a, speed_b = np.linalg.norm(va, axis=1).mean(), np.linalg.norm(vb, axis=1).mean()
     if speed_a < 0.5 or speed_b < 0.5:
-        return 0.0
-    best = 0.0
-    for sx in (1, -1):
-        for sy in (1, -1):
-            d = np.linalg.norm(va - vb * np.array([sx, sy]), axis=1).sum()
-            best = max(best, 1.0 - d / (np.linalg.norm(va, axis=1).sum() + np.linalg.norm(vb, axis=1).sum()))
-    return float(best)
+        return 0.0, 0.0
+    total = np.linalg.norm(va, axis=1).sum() + np.linalg.norm(vb, axis=1).sum()
+    coupling = {(sx, sy): 1.0 - np.linalg.norm(va - vb * np.array([sx, sy]), axis=1).sum() / total for sx in (1, -1) for sy in (1, -1)}
+    same = coupling.pop((1, 1))
+    return float(same), float(max(coupling.values()))
 
 
 def _ground_distance_m(a: tuple[float, float], b: tuple[float, float]) -> float:
@@ -197,7 +207,7 @@ class EdgeNode:
         self._preview: bytes | None = None
         self._plock = threading.Lock()
         self.source = Source(cfg.source, cfg.loop_file)
-        self.regions: list[list] = []
+        self.regions: list[AlertRegion] = []
         self.suppressed = 0
         self.suppressed_residual = 0
         self.suppressed_weak = 0
@@ -295,9 +305,11 @@ class EdgeNode:
         for tr in self.trk.tracks.values():
             if tr.confirmed:
                 for r in self.regions:
-                    if _near(tr.bbox, r[0]):
-                        r[1] = t_mono
-        self.regions = [r for r in self.regions if t_mono - r[1] <= self.cfg.alert_cooldown_s]
+                    if _near(tr.bbox, r.bbox):
+                        r.last_seen = t_mono
+                        if not r.moving and tr.displacement() <= self.cfg.static_px:
+                            r.peak_z = tr.hist[-1].peak_z
+        self.regions = [r for r in self.regions if t_mono - r.last_seen <= self.cfg.alert_cooldown_s]
         out = []
         for tr in self.trk.tracks.values():
             if tr.confirmed and tr.displacement() > self.cfg.static_px:
@@ -375,7 +387,7 @@ class EdgeNode:
         log.info("camera settled %.0f px away: tracks and alert regions shifted by (%d, %d) and kept", travel, sx, sy)
         self.trk.shift(sx, sy)
         for region in self.regions:
-            region[0] = shift_box(region[0], sx, sy)
+            region.bbox = shift_box(region.bbox, sx, sy)
         self.occupancy = [o._replace(bbox=shift_box(o.bbox, sx, sy)) for o in self.occupancy]
 
     def _inherit_mover_identities(self, t_mono: float) -> None:
@@ -422,10 +434,12 @@ class EdgeNode:
             if min(len(tr.hist), len(other.hist)) < 10:
                 waiting = True
                 continue
-            r = velocity_corr(tr, other)
-            if r >= self.cfg.reflection_corr:
+            same, mirrored = motion_coupling(tr, other)
+            mirrored_copy = mirrored >= self.cfg.reflection_corr and mirrored >= same + MIRRORED_MARGIN
+            faint_same_direction_copy = same >= self.cfg.reflection_corr and tr.peak_z <= self.cfg.reflection_ratio_same_direction * other.peak_z
+            if mirrored_copy or faint_same_direction_copy:
                 self.suppressed_reflection += 1
-                log.info("reflection suppressed track=%d of track=%d coupling=%.2f", tr.track_id, other.track_id, r)
+                log.info("reflection suppressed track=%d of track=%d coupling same=%.2f mirrored=%.2f", tr.track_id, other.track_id, same, mirrored)
                 return "reflection"
         if waiting and t_mono - since < self.cfg.reflection_wait_s:
             return "wait"
@@ -438,12 +452,13 @@ class EdgeNode:
             return []
         if verified == "moving":
             self.mover_identities[tr.track_id] = max(self.mover_identities.get(tr.track_id, 0), 1)
-        hit = next((r for r in self.regions if _near(tr.bbox, r[0])), None)
+        moving = verified == "moving"
+        hit = next((r for r in self.regions if _near(tr.bbox, r.bbox) and self._same_alerted_object(r, tr, moving)), None)
         if hit is not None:
-            hit[1] = t_mono
+            hit.last_seen = t_mono
             self.suppressed += 1
             return []
-        self.regions.append([tr.bbox, t_mono])
+        self.regions.append(AlertRegion(tr.bbox, t_mono, moving, tr.peak_z))
         placement = self.locator.place(tr.peak_bbox, (gray.shape[1], gray.shape[0]), tr.peak_t)
         if placement.precise and self._ground_repeat(placement, t_mono):
             self.suppressed_ground += 1
@@ -465,6 +480,12 @@ class EdgeNode:
                 return True
         self.ground_alerts.append([p.centroid, p.uncertainty_m, t_mono])
         return False
+
+    def _same_alerted_object(self, region: AlertRegion, tr: Track, moving: bool) -> bool:
+        if region.moving == moving:
+            return True
+        limit = self.cfg.standing_mover_max_contrast_ratio
+        return tr.peak_z <= limit * region.peak_z and region.peak_z <= limit * tr.peak_z
 
     def _save_crop(self, gray: np.ndarray, tr: Track) -> str | None:
         x, y, w, h = tr.bbox

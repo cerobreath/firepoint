@@ -40,15 +40,21 @@ and DDE sharpens edges (intel `f272add2`). Pixel values are not temperatures. Th
    re-alerts. A larger move is a new view: all of them are reset and objects in view alert again.
 6. Tracker: IoU with a size gate (no identity switch onto a smaller imprint), N-of-M confirmation,
    re-identification within 3 s gated on similar size and peak contrast (a new object appearing where a
-   track ended gets its own track), 60 s alert cooldown per image region, operator ignore zones.
+   track ended gets its own track), 60 s alert cooldown per image region, operator ignore zones. The
+   cooldown counts an alert of the other kind (static after moving, or the reverse) as a repeat only when
+   its contrast is within 1.1x of the alerted one (the same person standing still or walking off); a
+   fire started near where an intruder was alerted is hotter than the person and alerts.
    Merges and splits: when a track loses its blob because it merged with a nearby warm object or split
    off from it, the new track born there inherits the "already alerted mover" identity (a split passes
    one per fragment, largest first; a merge carries all). A moving fragment that carries it is not
    alerted again, nor is a static one whose peak contrast stays below 1.1x the person's (the person
    standing still); hotter static fragments (a fire left behind) are judged by the rules below.
 7. Decisions per confirmed track:
-   - moving -> alert, unless it is a **reflection**: weaker (<0.6 of a brighter track) and motion-locked
-     to it, mirror allowed (LWIR glass/mirror reflections are specular: Liu & Vondrick 2023);
+   - moving -> alert, unless it is a **reflection**: weaker than a brighter track and motion-locked to it
+     (LWIR glass/mirror reflections are specular: Liu & Vondrick 2023). Mirrored motion (one axis
+     flipped) allows up to 0.6 of the source contrast; same-direction motion only up to 0.35, because two
+     people walking side by side move the same way and have similar contrast, while glass reflects only
+     ~5-15% in LWIR;
    - static -> observed 3 s, suppressed as **residual heat** if a Newton-cooling fit of ln(contrast) shows
      >10% loss, or if it was born where a person stood within 120 s and is not warming (provenance rule:
      imprints can only cool, often too slowly to measure in 3 s). The provenance rule applies only to a
