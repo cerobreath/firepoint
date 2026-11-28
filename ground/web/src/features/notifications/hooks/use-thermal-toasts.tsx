@@ -48,9 +48,20 @@ export function useThermalToasts() {
   const queryClient = useQueryClient()
   const deferred = useRef<ThermalNotice[]>([])
   const visible = useRef<string[]>([])
+  const closeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
 
   const forget = useCallback((evidenceId: string) => {
     visible.current = visible.current.filter((id) => id !== evidenceId)
+    clearTimeout(closeTimers.current.get(evidenceId))
+    closeTimers.current.delete(evidenceId)
+  }, [])
+
+  useEffect(() => {
+    const timers = closeTimers.current
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer)
+      timers.clear()
+    }
   }, [])
 
   const show = useCallback(
@@ -75,11 +86,15 @@ export function useThermalToasts() {
         {
           id: notice.evidenceId,
           toasterId: NOTIFICATION_TOASTER_ID,
-          duration: TOAST_DURATION_MS,
+          duration: Number.POSITIVE_INFINITY,
           unstyled: true,
           onDismiss: () => forget(notice.evidenceId),
-          onAutoClose: () => forget(notice.evidenceId),
         }
+      )
+      clearTimeout(closeTimers.current.get(notice.evidenceId))
+      closeTimers.current.set(
+        notice.evidenceId,
+        setTimeout(() => toast.dismiss(notice.evidenceId), TOAST_DURATION_MS)
       )
     },
     [forget, show]

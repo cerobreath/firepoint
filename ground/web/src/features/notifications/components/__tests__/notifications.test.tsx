@@ -11,6 +11,7 @@ import {
   vi,
 } from "vitest"
 
+import { TOAST_DURATION_MS } from "@/features/notifications/hooks/use-thermal-toasts"
 import { beginDecision } from "@/lib/decision-activity"
 import {
   FakeEventSource,
@@ -18,7 +19,14 @@ import {
 } from "@/testing/mocks/event-source"
 import { db, resetDb } from "@/testing/mocks/handlers"
 import { server } from "@/testing/mocks/server"
-import { act, renderApp, screen, waitFor, within } from "@/testing/test-utils"
+import {
+  act,
+  fireEvent,
+  renderApp,
+  screen,
+  waitFor,
+  within,
+} from "@/testing/test-utils"
 
 vi.mock("maplibre-gl", async () =>
   (await import("@/testing/mocks/maplibre")).createMaplibreMock()
@@ -285,6 +293,25 @@ describe("notification-toaster: thermal-toast", () => {
     for (const id of ["t1", "t2", "t3", "t4", "t5", "t6"]) thermal(id)
     await waitFor(() => expect(toasts().length).toBeGreaterThan(0))
     await waitFor(() => expect(toasts()).toHaveLength(4))
+  })
+
+  it("closes each toast after ten seconds even while the pointer rests on the stack", async () => {
+    vi.useFakeTimers({
+      toFake: ["Date", "setTimeout", "clearTimeout"],
+      shouldAdvanceTime: true,
+    })
+    vi.setSystemTime(NOW)
+    await openApp()
+    thermal("t1")
+    await waitFor(() => expect(toasts()).toHaveLength(1))
+    const stack = document.querySelector("[data-sonner-toaster]")
+    expect(stack).not.toBeNull()
+    if (stack) {
+      fireEvent.mouseEnter(stack)
+      fireEvent.mouseMove(stack)
+    }
+    act(() => vi.advanceTimersByTime(TOAST_DURATION_MS + 1000))
+    await waitFor(() => expect(toasts()).toHaveLength(0))
   })
 
   it("holds toasts while the operator is deciding and releases them afterwards", async () => {
