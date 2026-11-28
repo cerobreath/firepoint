@@ -24,11 +24,20 @@ services:
       - sh
       - -c
       - |
-        lock_sha=$$(sha256sum package-lock.json | cut -d' ' -f1)
-        if [ "$$(cat node_modules/.lock-sha 2>/dev/null)" != "$$lock_sha" ]; then
+        sync_deps() {
+          lock_sha=$$(sha256sum package-lock.json | cut -d' ' -f1)
+          [ "$$(cat node_modules/.lock-sha 2>/dev/null)" = "$$lock_sha" ] && return 1
           npm ci --no-audit --no-fund && echo "$$lock_sha" > node_modules/.lock-sha
-        fi
-        exec npx vite --host 0.0.0.0 --port 5173 --strictPort
+        }
+        sync_deps
+        while true; do
+          npx vite --host 0.0.0.0 --port 5173 --strictPort &
+          vite_pid=$$!
+          while kill -0 "$$vite_pid" 2>/dev/null; do
+            sleep 5
+            if sync_deps; then kill "$$vite_pid"; wait "$$vite_pid"; fi
+          done
+        done
     volumes:
       - ./web:/web
       - webnode:/web/node_modules
