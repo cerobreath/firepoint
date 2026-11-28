@@ -19,6 +19,7 @@ export default defineConfig({
     proxy: {
       "/api": { target: api, changeOrigin: false, xfwd: true },
       "/healthz": api,
+      "/readyz": api,
     },
   },
   build: {
