@@ -1,3 +1,4 @@
+import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { resetDb } from "@/testing/mocks/handlers"
@@ -10,6 +11,7 @@ import {
   within,
 } from "@/testing/test-utils"
 
+import { LEGEND_COLLAPSED_STORAGE_KEY } from "../../hooks/use-legend-collapsed"
 import { MapLegend } from "../map-legend"
 
 vi.mock("maplibre-gl", async () =>
@@ -18,6 +20,7 @@ vi.mock("maplibre-gl", async () =>
 
 beforeEach(() => {
   resetDb()
+  localStorage.removeItem(LEGEND_COLLAPSED_STORAGE_KEY)
 })
 
 describe("map-legend", () => {
@@ -47,6 +50,49 @@ describe("map-legend", () => {
       expect(chip).toHaveClass("size-3", "rounded-xs", "bg-map-halo")
     const sensors = screen.getByRole("list", { name: "Sensors" })
     expect(within(sensors).queryAllByTestId("status-key-chip")).toHaveLength(0)
+  })
+})
+
+describe("map-legend collapse", () => {
+  it("hides to an Event probability chip from its own header and persists it", async () => {
+    const { unmount } = render(<MapLegend resolution={7} showHeat />)
+    const legend = screen.getByRole("region", { name: "Map legend" })
+    await userEvent.click(
+      within(legend).getByRole("button", { name: "Hide legend" })
+    )
+    await waitFor(() =>
+      expect(
+        within(legend).queryByRole("list", { name: "Status" })
+      ).not.toBeInTheDocument()
+    )
+    expect(
+      within(legend).getByRole("heading", { name: "Event probability" })
+    ).toBeInTheDocument()
+    expect(
+      within(legend).getByRole("button", { name: "Show legend" })
+    ).toHaveAttribute("aria-expanded", "false")
+    expect(localStorage.getItem(LEGEND_COLLAPSED_STORAGE_KEY)).toBe("true")
+
+    unmount()
+    render(<MapLegend resolution={7} showHeat />)
+    const restored = screen.getByRole("region", { name: "Map legend" })
+    expect(restored).toHaveAttribute("data-state", "collapsed")
+    expect(restored).not.toHaveClass("w-[272px]")
+    expect(
+      within(restored).queryByRole("list", { name: "Sensors" })
+    ).not.toBeInTheDocument()
+  })
+
+  it("shows the full legend again from the chip", async () => {
+    localStorage.setItem(LEGEND_COLLAPSED_STORAGE_KEY, "true")
+    render(<MapLegend resolution={7} showHeat />)
+    await userEvent.click(screen.getByRole("button", { name: "Show legend" }))
+    const legend = screen.getByRole("region", { name: "Map legend" })
+    expect(legend).toHaveClass("w-[272px]")
+    expect(
+      within(legend).getByRole("list", { name: "Sensors" })
+    ).toBeInTheDocument()
+    expect(localStorage.getItem(LEGEND_COLLAPSED_STORAGE_KEY)).toBe("false")
   })
 })
 
