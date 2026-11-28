@@ -17,6 +17,10 @@ import type { Device } from "@/types/api"
 
 import { useFullscreen } from "../hooks/use-fullscreen"
 import { type PlayerImage, useLivePlayer } from "../hooks/use-live-player"
+import {
+  canDecodeFramesOffscreen,
+  useMjpegCanvas,
+} from "../hooks/use-mjpeg-canvas"
 import { useSnapshot } from "../hooks/use-snapshot"
 import {
   isDimmed,
@@ -45,6 +49,42 @@ function StateMarker({ state }: { state: PlayerState }) {
   return <span aria-hidden className="size-2 shrink-0" />
 }
 
+const frameClassName = (dimmed: boolean) =>
+  cn(
+    "absolute inset-0 size-full object-contain transition-opacity duration-150 motion-reduce:transition-none",
+    dimmed && "opacity-40"
+  )
+
+function StreamCanvas({
+  src,
+  alt,
+  dimmed,
+  onLoad,
+  onError,
+}: {
+  src: string
+  alt: string
+  dimmed: boolean
+  onLoad: () => void
+  onError: () => void
+}) {
+  const canvasRef = useMjpegCanvas(src, {
+    onFirstFrame: onLoad,
+    onFailure: onError,
+  })
+  return (
+    <>
+      <canvas
+        ref={canvasRef}
+        aria-hidden
+        data-src={src}
+        className={frameClassName(dimmed)}
+      />
+      <span className="sr-only">{alt}</span>
+    </>
+  )
+}
+
 function FrameImage({
   image,
   alt,
@@ -60,6 +100,17 @@ function FrameImage({
 }) {
   if (image.kind === "none") return null
   const isStream = image.kind === "stream"
+  if (isStream && canDecodeFramesOffscreen())
+    return (
+      <StreamCanvas
+        key={image.src}
+        src={image.src}
+        alt={alt}
+        dimmed={dimmed}
+        onLoad={onLoad}
+        onError={onError}
+      />
+    )
   return (
     <img
       key={image.src}
@@ -68,10 +119,7 @@ function FrameImage({
       draggable={false}
       onLoad={isStream ? onLoad : undefined}
       onError={isStream ? onError : undefined}
-      className={cn(
-        "absolute inset-0 size-full object-contain transition-opacity duration-150 motion-reduce:transition-none",
-        dimmed && "opacity-40"
-      )}
+      className={frameClassName(dimmed)}
     />
   )
 }
