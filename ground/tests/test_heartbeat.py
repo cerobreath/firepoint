@@ -57,6 +57,10 @@ def test_heartbeat_accepts_a_node_that_has_not_measured_anything_yet():
         {**BEAT, "link": "satellite"},
         {**BEAT, "queue_pending": -1},
         {**BEAT, "version": "v" * 65},
+        {**BEAT, "last_frame_age_s": float("inf")},
+        {**BEAT, "latency_ms_p95": float("nan")},
+        {**BEAT, "version": "0.1\x00"},
+        {**BEAT, "site": {**BEAT["site"], "source": "gnss\x00"}},
     ],
 )
 def test_heartbeat_rejects_unknown_or_out_of_range_fields(beat):
@@ -84,3 +88,15 @@ def test_invalid_heartbeat_is_a_validation_error(client):
 def test_device_id_header_must_match_the_body(client):
     reply = client.post("/api/v1/devices/heartbeat", json=BEAT, headers={"X-Device-Id": "someone-else"})
     assert reply.status_code == 400
+
+
+def test_infinity_in_json_is_a_validation_error_not_a_database_error(client):
+    body = json.dumps(BEAT).replace('"last_frame_age_s": 0.1', '"last_frame_age_s": Infinity')
+    assert "Infinity" in body
+    reply = client.post("/api/v1/devices/heartbeat", content=body, headers={"content-type": "application/json"})
+    assert reply.status_code == 422
+
+
+def test_nul_character_in_json_is_a_validation_error(client):
+    reply = client.post("/api/v1/devices/heartbeat", json={**BEAT, "platform": "fixed\u0000"})
+    assert reply.status_code == 422

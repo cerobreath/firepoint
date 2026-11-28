@@ -113,7 +113,7 @@ async def _read_heartbeat(request: Request) -> Heartbeat:
     try:
         return Heartbeat.model_validate_json(bytes(body))
     except ValidationError as e:
-        raise RequestValidationError(e.errors(include_url=False)) from e
+        raise RequestValidationError(e.errors(include_url=False, include_input=False)) from e
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
