@@ -40,7 +40,7 @@ export function GlobalSearch() {
         }}
         aria-label="Search by ID, place or MGRS"
         placeholder="Search by ID, place or MGRS"
-        className="h-full rounded-none border-0 bg-transparent px-0 text-[15px] text-text-1 placeholder:text-text-2 focus-visible:ring-0 md:text-[15px] dark:bg-transparent"
+        className="h-full rounded-none border-0 bg-transparent px-0 text-[15px] text-text-1 placeholder:text-text-2 focus-visible:ring-0 md:text-[15px] dark:bg-transparent [&::-webkit-search-cancel-button]:hidden"
       />
       <Kbd className="size-5 rounded-xs border border-hairline-strong bg-transparent text-xs font-normal text-text-2">
         {FOCUS_KEY}
