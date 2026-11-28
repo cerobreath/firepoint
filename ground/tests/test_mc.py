@@ -5,7 +5,7 @@ from firepoint_eo.fusion import fuse
 from firepoint_ground.identity import Persisted
 from firepoint_ground.mc import MCParams, simulate
 
-LON, LAT = 30.677, 49.742
+LON, LAT = 30.6771, 49.7425
 T0 = datetime(2026, 11, 28, tzinfo=UTC)
 
 

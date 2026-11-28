@@ -58,11 +58,15 @@ describe("rationaleSentences", () => {
       rationaleSentences({
         rationale: [
           "sentinel-2: max confidence 0.70",
-          "near strategic 'Transport site C (synthetic)' at 420 m",
+          "near transport 'Transport site C (synthetic)' at 420 m",
         ],
         sensors: ["sentinel-2"],
         evidence: [createEvidence(), createEvidence()],
-        nearest_site: { ...site, name: "Transport site C (synthetic)", distance_m: 420 },
+        nearest_site: {
+          ...site,
+          name: "Transport site C (synthetic)",
+          distance_m: 420,
+        },
       })
     ).toEqual([
       "Two observations from one sensor.",
@@ -208,14 +212,12 @@ describe("evidence formatting", () => {
 
 describe("coordinates", () => {
   it("formats decimal degrees, DMS and MGRS", () => {
-    expect(formatPosition([30.687317, 49.741201], "DD")).toBe(
-      "49.7412, 30.6873"
-    )
-    expect(formatPosition([30.687317, 49.741201], "DMS")).toBe(
+    expect(formatPosition([30.6873, 49.7412], "DD")).toBe("49.7412, 30.6873")
+    expect(formatPosition([30.6873, 49.7412], "DMS")).toBe(
       "49°44′28.3″N 30°41′14.3″E"
     )
-    expect(formatPosition([30.687317, 49.741201], "MGRS")).toBe(
-      "36U UA 33376 12423"
+    expect(formatPosition([30.6873, 49.7412], "MGRS")).toBe(
+      "36U UA 33374 12423"
     )
     expect(formatUncertainty(15)).toBe("±15 m")
     expect(formatUncertainty(1000)).toBe("±1 km")
@@ -282,9 +284,9 @@ describe("timelineScale", () => {
       createEvidence({ observed_at: "2026-09-12T11:00:00+00:00" }),
     ])
     expect(scale?.ticks.map((t) => t.label)).toEqual([
-      "28 Sep",
-      "29 Sep",
-      "30 Sep",
+      "9 Sep",
+      "10 Sep",
+      "11 Sep",
       "12 Sep",
       null,
     ])

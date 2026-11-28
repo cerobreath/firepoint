@@ -142,12 +142,12 @@ describe("list-view with list-toolbar, detections-table, sensor-glyph and status
   })
 
   it("applies the global ?q= search to the rows", async () => {
-    renderApp("/list?q=siteD")
+    renderApp("/list?q=site%20d")
     expect(await rankColumn()).toEqual(["06", "07", "09", "11"])
   })
 
   it("shows no-results with a clear action that resets every filter", async () => {
-    const { router } = renderApp("/list?sensors=ground&q=site c")
+    const { router } = renderApp("/list?sensors=ground&q=site%20c")
     expect(
       await screen.findByText("No detections match these filters")
     ).toBeInTheDocument()
@@ -232,7 +232,7 @@ describe("list-view with list-toolbar, detections-table, sensor-glyph and status
   it("filters to the stored map viewport when «In map view» is on", async () => {
     sessionStorage.setItem(
       MAP_VIEWPORT_STORAGE_KEY,
-      JSON.stringify([30.6, 49.7, 30.7, 49.8])
+      JSON.stringify([30.64, 49.7, 30.74, 49.78])
     )
     const { router } = renderApp("/list")
     await bodyRows()

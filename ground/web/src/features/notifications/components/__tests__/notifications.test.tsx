@@ -324,7 +324,7 @@ describe("notification-toaster: thermal-toast", () => {
     const evidenceId = candidate.properties.evidence[0].evidence_id
     const { router } = await openApp("/")
     await waitFor(() => expect(router.state.location.pathname).toBe("/"))
-    await screen.findAllByText(/Energy site A (synthetic)/)
+    await screen.findAllByText(/Energy site A \(synthetic\)/)
     await userEvent.click(await screen.findByRole("link", { name: "List" }))
     await waitFor(() => expect(router.state.location.pathname).toBe("/list"))
     thermal(evidenceId)

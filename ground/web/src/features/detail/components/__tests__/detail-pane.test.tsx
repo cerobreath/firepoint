@@ -146,7 +146,7 @@ describe("DetailPane pending (detail-header, status-line, spec-grid, evidence-se
       )
     ).toEqual(["DD", "DMS", "MGRS"])
     await userEvent.click(screen.getByRole("menuitemradio", { name: "MGRS" }))
-    expect(await screen.findByText("36U UA 33376 12423")).toBeInTheDocument()
+    expect(await screen.findByText("36U UA 33374 12423")).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Coordinate format: MGRS" })
     ).toBeInTheDocument()
