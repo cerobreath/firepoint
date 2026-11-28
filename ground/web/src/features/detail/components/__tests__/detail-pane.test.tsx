@@ -287,12 +287,14 @@ describe("DetailPane confirm and undo (undo-row)", () => {
     expect(screen.getByLabelText("Status")).toHaveTextContent("To review")
     expect(await reviewBodies()).toEqual([
       { status: "confirmed", note: null, expected_revision: 1 },
-      { status: "pending_review", note: null, expected_revision: 2 },
+      { status: "pending_review", note: "Undo", expected_revision: 2 },
     ])
     const audit = db.audit.slice(auditBefore)
-    expect(audit.map((row) => [row.candidate_key, row.to_status])).toEqual([
-      [candidateKey, "confirmed"],
-      [candidateKey, "pending_review"],
+    expect(
+      audit.map((row) => [row.candidate_key, row.to_status, row.note])
+    ).toEqual([
+      [candidateKey, "confirmed", null],
+      [candidateKey, "pending_review", "Undo"],
     ])
   })
 

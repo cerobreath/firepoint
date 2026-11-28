@@ -21,6 +21,8 @@ export type UndoWindow = {
 
 export type Conflict = { seen: CandidateDetailProperties }
 
+export const UNDO_NOTE = "Undo"
+
 type UseDecisionOptions = {
   candidateKey: string
   candidate: CandidateDetailProperties
@@ -93,7 +95,7 @@ export function useDecision({
 
   const undoConfirm = useCallback(() => {
     if (!undo || busy) return
-    send(undo.previous, null, undo.revision, () => setUndo(null))
+    send(undo.previous, UNDO_NOTE, undo.revision, () => setUndo(null))
   }, [undo, busy, send])
 
   const openReject = useCallback(() => {
