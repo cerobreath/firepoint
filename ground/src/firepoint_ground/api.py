@@ -6,11 +6,13 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Path as PathParam
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -19,7 +21,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Scope
 
-from . import __version__, audit, bus, feeds, heartbeat, service
+from . import __version__, audit, bus, feeds, heartbeat, live, service
 from .auth import DeviceAuth, OperatorAuth, Principal, bearer
 from .auth_routes import NO_STORE, build_auth_router
 from .db import create_pool
@@ -38,6 +40,7 @@ SSE_CLIENTS = Gauge("fp_sse_clients", "Connected SSE clients")
 SSE_DROPPED = Counter("fp_sse_dropped_clients_total", "SSE clients dropped for being too slow")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+DEVICE_ID = PathParam(min_length=1, max_length=128)
 SESSION_PURGE_INTERVAL_S = 600.0
 
 
@@ -103,7 +106,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     async def on_msg(msg) -> None:
         app.state.broadcaster.publish(msg.subject.removeprefix("firepoint."), msg.data.decode())
 
-    sub = await app.state.nc.subscribe(f"{bus.SUBJECT_ROOT}.>", cb=on_msg)
+    subs = [await app.state.nc.subscribe(subject, cb=on_msg) for subject in bus.EVENT_SUBJECTS]
+    live_subs = await live.attach_bus(app.state.live, app.state.nc)
+    presence_task = asyncio.create_task(app.state.live.run_presence(), name="live-presence")
     relay = bus.OutboxRelay(app.state.pool, app.state.js, s.database_url)
     relay_task = asyncio.create_task(relay.run(), name="outbox-relay")
     purge_task: asyncio.Task | None = None
@@ -125,7 +130,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             await app.state.entra.aclose()
         relay.stop()
         await relay_task
-        await sub.unsubscribe()
+        presence_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await presence_task
+        await live.detach_bus(app.state.live, live_subs)
+        for sub in subs:
+            await sub.unsubscribe()
         await app.state.nc.drain()
         await app.state.pool.close()
 
@@ -142,20 +152,68 @@ def _parse_bbox(bbox: str | None) -> tuple[float, float, float, float] | None:
     return parts  # type: ignore[return-value]
 
 
-async def _read_heartbeat(request: Request) -> Heartbeat:
-    too_large = HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"heartbeat body is limited to {heartbeat.MAX_HEARTBEAT_BYTES} bytes")
+def _declared_too_large(request: Request, limit: int) -> bool:
     declared = request.headers.get("content-length")
-    if declared and declared.isdigit() and int(declared) > heartbeat.MAX_HEARTBEAT_BYTES:
-        raise too_large
+    return bool(declared and declared.isdigit() and int(declared) > limit)
+
+
+async def _read_capped(request: Request, limit: int, too_large: Callable[[], HTTPException]) -> bytes:
+    if _declared_too_large(request, limit):
+        raise too_large()
     body = bytearray()
     async for chunk in request.stream():
         body.extend(chunk)
-        if len(body) > heartbeat.MAX_HEARTBEAT_BYTES:
-            raise too_large
+        if len(body) > limit:
+            raise too_large()
+    return bytes(body)
+
+
+async def _read_heartbeat(request: Request) -> Heartbeat:
+    too_large = lambda: HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"heartbeat body is limited to {heartbeat.MAX_HEARTBEAT_BYTES} bytes")
+    body = await _read_capped(request, heartbeat.MAX_HEARTBEAT_BYTES, too_large)
     try:
-        return Heartbeat.model_validate_json(bytes(body))
+        return Heartbeat.model_validate_json(body)
     except ValidationError as e:
         raise RequestValidationError(e.errors(include_url=False, include_input=False)) from e
+
+
+def _frame_refused(reason: str, code: int, detail: str) -> HTTPException:
+    live.FRAMES_REJECTED.labels(reason).inc()
+    return HTTPException(code, detail)
+
+
+def _frame_too_large() -> HTTPException:
+    return _frame_refused("too_large", status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"a frame is limited to {live.MAX_FRAME_BYTES} bytes")
+
+
+def _captured_at(request: Request) -> datetime:
+    raw = request.headers.get("x-captured-at")
+    if not raw:
+        raise _frame_refused("captured_at", status.HTTP_400_BAD_REQUEST, "X-Captured-At header is required (ISO 8601 UTC)")
+    try:
+        value = datetime.fromisoformat(raw.strip())
+    except ValueError as e:
+        raise _frame_refused("captured_at", status.HTTP_400_BAD_REQUEST, "X-Captured-At must be ISO 8601 with a UTC offset") from e
+    if value.tzinfo is None:
+        raise _frame_refused("captured_at", status.HTTP_400_BAD_REQUEST, "X-Captured-At must carry a UTC offset")
+    return value.astimezone(UTC)
+
+
+def _frame_seq(request: Request) -> int | None:
+    raw = request.headers.get("x-frame-seq")
+    if raw is None:
+        return None
+    raw = raw.strip()
+    if not raw.isdigit() or len(raw) > 18:
+        raise _frame_refused("seq", status.HTTP_400_BAD_REQUEST, "X-Frame-Seq must be a non-negative integer")
+    return int(raw)
+
+
+def _frame_headers(frame: live.Frame) -> dict[str, str]:
+    headers = {"X-Captured-At": frame.captured_at.isoformat(), "Cache-Control": "no-store"}
+    if frame.seq is not None:
+        headers["X-Frame-Seq"] = str(frame.seq)
+    return headers
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -168,6 +226,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.entra = EntraClient(s) if s.entra_enabled else MockEntraClient() if s.entra_mock else None
     app.state.session_store = None
+    app.state.live = live.LiveRelay(s.live_stream_fps, s.live_max_viewers)
 
     @app.middleware("http")
     async def observe(request: Request, call_next):
@@ -179,7 +238,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         response = await call_next(request)
         route = request.scope.get("route")
         path = getattr(route, "path", "unmatched")
-        if not path.endswith("/stream"):
+        if not path.endswith(("/stream", "/live.mjpg")):
             HTTP_LAT.labels(request.method, path).observe(time.perf_counter() - t0)
         HTTP_REQS.labels(request.method, path, str(response.status_code)).inc()
         response.headers["x-request-id"] = rid
@@ -246,7 +305,28 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         ip = request.client.host if request.client else None
         async with request.app.state.pool.acquire() as conn:
             await request.app.state.device_auth.verify(conn, beat.device_id, bearer(request))
-            return await heartbeat.record_heartbeat(conn, beat, ip)
+            return await heartbeat.record_heartbeat(conn, beat, ip, request.app.state.live.requested_fps(beat.device_id))
+
+    @app.post("/api/v1/devices/{device_id}/frames")
+    async def device_frame(request: Request, device_id: str = DEVICE_ID):
+        st = request.app.state
+        if _declared_too_large(request, live.MAX_FRAME_BYTES):
+            raise _frame_too_large()
+        if request.headers.get("content-type", "").split(";")[0].strip().lower() != "image/jpeg":
+            raise _frame_refused("content_type", status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "frames are image/jpeg")
+        captured_at, seq = _captured_at(request), _frame_seq(request)
+        claimed = request.headers.get("x-device-id") or device_id
+        async with st.pool.acquire() as conn:
+            await st.device_auth.verify(conn, claimed, bearer(request))
+        if claimed != device_id:
+            raise _frame_refused("wrong_device", status.HTTP_403_FORBIDDEN, "a device may only push its own frames")
+        jpeg = await _read_capped(request, live.MAX_FRAME_BYTES, _frame_too_large)
+        if not live.looks_like_jpeg(jpeg):
+            raise _frame_refused("not_jpeg", status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "body is not a JPEG image")
+        frame = live.Frame(device_id, jpeg, captured_at, seq, st.live.clock())
+        st.live.accept(frame)
+        await st.live.share_frame(frame)
+        return {"device_id": device_id, "seq": seq, "watchers": st.live.watchers(device_id), "requested_fps": st.live.requested_fps(device_id)}
 
     @app.post("/api/v1/screens:import", response_model=ImportReply)
     async def screens_import(body: ScreenImport, request: Request, who: Principal = Depends(writer)):
@@ -296,6 +376,51 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/v1/devices")
     async def devices(request: Request, who: Principal = Depends(reader)):
         return await service.list_devices(request.app.state.pool, include_diagnostics=who.kind == "operator")
+
+    @app.get("/api/v1/devices/{device_id}/live.mjpg")
+    async def device_live(request: Request, device_id: str = DEVICE_ID, _: Principal = Depends(reader)):
+        relay: live.LiveRelay = request.app.state.live
+        try:
+            viewer = relay.register(device_id)
+        except live.TooManyViewers as e:
+            raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many viewers for this device", headers={"Retry-After": "5"}) from e
+        await relay.announce(device_id)
+        idle_close_s = s.live_idle_close_s
+        keepalive_s = min(live.KEEPALIVE_S, idle_close_s)
+
+        async def parts():
+            try:
+                deadline = relay.clock() + idle_close_s
+                while (remaining := deadline - relay.clock()) > 0:
+                    try:
+                        await asyncio.wait_for(viewer.wake.wait(), timeout=min(keepalive_s, remaining))
+                    except TimeoutError:
+                        if await request.is_disconnected():
+                            return
+                        if viewer.frame is not None:
+                            yield live.multipart_part(viewer.frame, live.BOUNDARY)
+                        continue
+                    frame = viewer.take()
+                    if frame is not None:
+                        yield live.multipart_part(frame, live.BOUNDARY)
+                        deadline = relay.clock() + idle_close_s
+            finally:
+                relay.unregister(viewer)
+                relay.announce_soon(device_id)
+
+        headers = {"Cache-Control": "no-store", "X-Accel-Buffering": "no"}
+        return StreamingResponse(parts(), media_type=f"multipart/x-mixed-replace; boundary={live.BOUNDARY}", headers=headers)
+
+    @app.get("/api/v1/devices/{device_id}/frame")
+    async def device_still(request: Request, device_id: str = DEVICE_ID, _: Principal = Depends(reader)):
+        frame = request.app.state.live.latest(device_id)
+        if frame is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "no live frame from this device")
+        return Response(frame.jpeg, media_type="image/jpeg", headers=_frame_headers(frame))
+
+    @app.get("/api/v1/devices/{device_id}/stream-status")
+    async def device_stream_status(request: Request, device_id: str = DEVICE_ID, _: Principal = Depends(reader)):
+        return JSONResponse(request.app.state.live.status(device_id), headers={"Cache-Control": "no-store"})
 
     @app.get("/api/v1/stats")
     async def stats(request: Request, _: Principal = Depends(reader)):

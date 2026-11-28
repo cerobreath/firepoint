@@ -135,7 +135,7 @@ contract compatibility; `attrs.platform = "drone"` tells them apart.
 
 | Path | What |
 |---|---|
-| `/preview.mjpg`, `/preview.jpg` | live annotated view (boxes, fps, latency, link state) |
+| `/preview.mjpg`, `/preview.jpg` | live annotated view (boxes, fps, latency, link state); the same frames the ground relay receives |
 | `/api/v1/status` | fps, latency p50/p95, alerts, suppressed repeats, queue depth, link state, site |
 | `/api/v1/evidence` | last 100 evidence items incl. unsynced |
 | `/metrics` | Prometheus text |
@@ -160,6 +160,29 @@ when it has nothing to report.
 
 Failures back off like evidence sync (exponential with full jitter, capped at 60 s, never shorter than the interval)
 and are visible in `/api/v1/status` under `heartbeat`; the thread never touches the frame loop.
+
+The heartbeat also carries `preview_url`, the node's LAN `/preview.mjpg`: `preview_url` from `edge.toml` if set,
+else `http://<http_bind>:<http_port>/preview.mjpg` when bound to one address, else the address of the interface
+that routes to the ground server (no DNS lookup, no packet sent). It is left out when only loopback is found.
+
+## Live view through the ground (R2, R4)
+
+In the field the Pi is behind NAT, so the operator console cannot open `/preview.mjpg`. The ground relays it on
+demand: each heartbeat reply carries `stream_fps`, `0` while nobody watches and 4 by default while somebody does.
+
+`live.py` runs a `frame-pusher` thread that, while `stream_fps > 0`, takes the same annotated frame
+`/preview.mjpg` serves, scales it to at most 640 px wide (JPEG quality 70) and posts it to
+`POST {server}/api/v1/devices/{device_id}/frames` with `Content-Type: image/jpeg`, `X-Captured-At` (the frame's
+capture time, UTC) and `X-Frame-Seq`. It never queues: each push sends the newest frame, frames produced while a
+push is in flight are skipped (`live.skipped` in `/api/v1/status`), and the same frame is never sent twice. The
+frame loop only swaps the preview bytes under the existing lock, so a slow or dead link cannot stall detection.
+Failures back off exponentially (0.5 s doubling to 30 s, half jitter). The reply of every push carries the
+current `requested_fps`, so the node stops within one push after the last viewer leaves instead of waiting up to
+10 s for the next heartbeat; at `0` the thread sleeps until a heartbeat asks again. With no watcher the link
+carries no video at all (R4).
+
+Metrics: `firepoint_edge_live_requested_fps`, `firepoint_edge_live_frames_sent_total`,
+`firepoint_edge_live_push_errors_total`.
 
 ## Development
 

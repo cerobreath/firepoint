@@ -21,6 +21,7 @@ CANDIDATE_UPDATED = "firepoint.candidate.updated"
 CANDIDATE_REVIEWED = "firepoint.candidate.reviewed"
 SURFACE_UPDATED = "firepoint.surface.updated"
 MC_UPDATED = "firepoint.mc.updated"
+EVENT_SUBJECTS = [f"{SUBJECT_ROOT}.{family}.>" for family in ("evidence", "candidate", "surface", "mc")]
 
 RELAYED = Counter("fp_outbox_relayed_total", "Outbox events published to JetStream")
 RELAY_ERRORS = Counter("fp_outbox_relay_errors_total", "Outbox relay failures")
@@ -35,7 +36,7 @@ async def connect(url: str, name: str) -> tuple[nats.NATS, JetStreamContext]:
 async def ensure_stream(js: JetStreamContext, stream: str, max_age_s: int) -> None:
     cfg = StreamConfig(
         name=stream,
-        subjects=[f"{SUBJECT_ROOT}.>"],
+        subjects=EVENT_SUBJECTS,
         retention=RetentionPolicy.LIMITS,
         storage=StorageType.FILE,
         max_age=max_age_s,
