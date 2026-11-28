@@ -71,7 +71,11 @@ Auth: **device** = per-device bearer token (`firepoint-ground device add`); **re
 | Method and path | Auth | What |
 |---|---|---|
 | `POST /api/v1/evidence:batch` | device | edge evidence, idempotent on `evidence_id` |
-| `POST /api/v1/devices/heartbeat` | device | edge diagnostics every 10 s (body ≤ 4 KiB, unknown fields refused) |
+| `POST /api/v1/devices/heartbeat` | device | edge diagnostics every 10 s (body ≤ 4 KiB, unknown fields refused); reply `{device_id, received_at, interval_s, stream_fps}` |
+| `POST /api/v1/devices/{id}/frames` | device | live preview JPEG from the node, see «Live camera relay» |
+| `GET /api/v1/devices/{id}/live.mjpg` | reader | `multipart/x-mixed-replace` live stream; registers a watcher while open |
+| `GET /api/v1/devices/{id}/frame` | reader | latest live still as `image/jpeg`, 404 if none |
+| `GET /api/v1/devices/{id}/stream-status` | reader | `{device_id, watchers, requested_fps, last_frame_at, last_frame_seq, frames_per_s_recent}` |
 | `POST /api/v1/screens:import` | writer | `firepoint-eo screen` run |
 | `GET /api/v1/candidates`, `/api/v1/candidates/{key}` | reader | inspection queue, one candidate with evidence and its review history |
 | `POST /api/v1/candidates/{key}/review` | writer | status change with `expected_revision` (409 on a stale revision) |
@@ -138,6 +142,68 @@ The edge sends a heartbeat every 10 s. `online` while the last one is younger th
 50 s (3 to 5 missed beats), `offline` from 50 s or if none ever arrived, `revoked` for a revoked device regardless
 of heartbeats. The last accepted body is kept in `devices.status` (migration `006_device_heartbeat.sql`), so the
 dashboard sees fps, latency, queue depth, link and suppression counters without reaching the node's LAN port.
+
+### Live camera relay
+
+The operator needs to see the detector at work (R2: annotated frames with boxes, track ids, fps and latency) and
+must keep working when the node's link is poor (R4). The Pi sits behind NAT in the field, so the browser cannot
+open it directly; the node pushes frames to the ground instead, and only while someone watches.
+
+1. Every `live.mjpg` connection registers a watcher for its lifetime. The heartbeat reply carries
+   `stream_fps`: `0` with no watcher anywhere, `FP_LIVE_STREAM_FPS` (default 4) otherwise. An unwatched node sends
+   no frames at all, so a field link spends nothing on video nobody looks at (R4).
+2. While `stream_fps > 0` the node posts its annotated preview, at most 640 px wide, JPEG quality 70, to
+   `POST /api/v1/devices/{id}/frames`. The reply `{device_id, seq, watchers, requested_fps}` lets it stop as soon
+   as the last viewer leaves, without waiting for the next heartbeat.
+3. The ground keeps only the latest frame per device, in memory. Frames are never written to Postgres, S3 or
+   JetStream; flagged frames already reach the evidence path as crops, so the live view adds no retention.
+4. Replicas share frames on core NATS `firepoint.device.frame.<id>` and their watcher counts on
+   `firepoint.device.watchers.<id>` (every 5 s while watched, dropped after 15 s of silence), so a viewer on one
+   API replica sees frames posted to another, and a heartbeat landing on any replica gets the right rate. The
+   `FIREPOINT` JetStream stream captures only `firepoint.{evidence,candidate,surface,mc}.>`, so live traffic is
+   never persisted and never reaches the SSE feed. A device id that is not `[A-Za-z0-9_-]` is mapped to a hashed
+   subject token; the real id travels in a header.
+5. A viewer that cannot keep up skips to the newest frame instead of queueing (`fp_live_frames_dropped_total`).
+
+`POST /api/v1/devices/{id}/frames`, device auth:
+
+| Request | |
+|---|---|
+| `Authorization: Bearer <device token>` | the token is verified against `X-Device-Id` when present, else against `{id}` |
+| `X-Device-Id` | optional; if it names another device than `{id}` the push is refused with 403 |
+| `Content-Type: image/jpeg` | anything else is 415; a body that does not start with `FF D8 FF` and end with `FF D9` is 415 |
+| `X-Captured-At` | required, ISO 8601 with an offset (stored as UTC); missing or naive is 400 |
+| `X-Frame-Seq` | optional non-negative integer; 400 if malformed |
+| body | ≤ 256 KiB; a larger `Content-Length` is refused with 413 before authentication, a chunked body is cut off at the limit |
+
+An older frame (by `X-Captured-At`) never replaces a newer one.
+
+`GET /api/v1/devices/{id}/live.mjpg` streams `multipart/x-mixed-replace; boundary=fpframe`. Each part:
+
+```
+--fpframe\r\n
+Content-Type: image/jpeg\r\n
+Content-Length: <n>\r\n
+X-Captured-At: 2026-11-28T19:22:05.250000+00:00\r\n
+X-Frame-Seq: 42\r\n            (only when the node sent one)
+\r\n
+<n bytes of JPEG>\r\n
+```
+
+The latest frame is sent at once on connect. With no new frame for 5 s the last frame is sent again with its
+original headers (a keep-alive the player can recognise by `X-Frame-Seq`); after `FP_LIVE_IDLE_CLOSE_S` (default
+30 s) without a new frame the stream ends and the watcher is released, as it is on disconnect. At most
+`FP_LIVE_MAX_VIEWERS` (default 8) streams per device per replica; the next one gets 429 with `Retry-After: 5`.
+`GET /frame` returns the same still with `X-Captured-At`, `X-Frame-Seq` and `Cache-Control: no-store`.
+
+The heartbeat may carry `preview_url`, the node's own LAN `/preview.mjpg`. It is stored with the rest of the
+heartbeat, so only operators see it (`GET /api/v1/devices`, `status.preview_url`); a browser on the node's network
+can play it directly for the lowest latency and fall back to the relay otherwise. Deploy the ground before edge
+nodes that send it: an older ground refuses unknown heartbeat fields.
+
+Metrics: `fp_live_frames_received_total{origin=device|bus}`, `fp_live_frame_bytes_total{origin}`,
+`fp_live_viewers`, `fp_live_frames_dropped_total`, `fp_live_frames_rejected_total{reason}`,
+`fp_live_viewers_refused_total`.
 
 ## Guarantees
 
