@@ -284,7 +284,7 @@ export function SituationMap({
     <div className="relative size-full overflow-hidden bg-surface-0">
       <div
         ref={container}
-        className="absolute inset-0"
+        className="size-full"
         aria-label="Situation map"
       />
       <div

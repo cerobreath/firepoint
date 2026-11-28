@@ -117,7 +117,7 @@ export type CandidateDetail = z.infer<typeof candidateDetailSchema>
 
 export const candidateCollectionSchema = z.object({
   type: z.literal("FeatureCollection"),
-  schema_version: z.number().optional(),
+  schema_version: z.string().optional(),
   features: z.array(candidateSchema),
 })
 export type CandidateCollection = z.infer<typeof candidateCollectionSchema>

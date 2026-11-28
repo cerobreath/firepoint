@@ -161,7 +161,7 @@ export const handlers = [
       .map(asListItem)
     return HttpResponse.json({
       type: "FeatureCollection",
-      schema_version: 1,
+      schema_version: "1.0",
       features,
     })
   }),
