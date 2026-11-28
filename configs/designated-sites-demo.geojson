@@ -1,0 +1,51 @@
+{
+  "type": "FeatureCollection",
+  "name": "designated-sites-demo-demo",
+  "description": "DEMO designated civilian delivery and emergency-response sites around the bench rig at 50.4510 N, 31.1226 E. Placeholder points for the hackathon demo, not real facilities.",
+  "features": [
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [31.1241, 50.4523] },
+      "properties": {
+        "name": "Aid delivery point A (demo)",
+        "kind": "aid_delivery",
+        "weight": 1.0,
+        "source": "demo:designated-sites-demo",
+        "demo": true
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [31.1197, 50.4499] },
+      "properties": {
+        "name": "Aid delivery point B (demo)",
+        "kind": "aid_delivery",
+        "weight": 1.0,
+        "source": "demo:designated-sites-demo",
+        "demo": true
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [31.1263, 50.4491] },
+      "properties": {
+        "name": "Emergency response point C (demo)",
+        "kind": "emergency",
+        "weight": 1.0,
+        "source": "demo:designated-sites-demo",
+        "demo": true
+      }
+    },
+    {
+      "type": "Feature",
+      "geometry": { "type": "Point", "coordinates": [31.1209, 50.4536] },
+      "properties": {
+        "name": "First-aid post D (demo)",
+        "kind": "health",
+        "weight": 1.0,
+        "source": "demo:designated-sites-demo",
+        "demo": true
+      }
+    }
+  ]
+}

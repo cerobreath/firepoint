@@ -1,9 +1,12 @@
 import type { ReviewStatus } from "@/types/api"
 
+export type AuditEventType = "review" | "passability"
+
 export type ReviewsFilters = {
   actor?: string
   candidate?: string
   toStatus?: ReviewStatus
+  eventType?: AuditEventType
   limit?: number
 }
 

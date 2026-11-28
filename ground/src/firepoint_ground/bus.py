@@ -19,6 +19,7 @@ SUBJECT_ROOT = "firepoint"
 EVIDENCE_INGESTED = "firepoint.evidence.ingested"
 CANDIDATE_UPDATED = "firepoint.candidate.updated"
 CANDIDATE_REVIEWED = "firepoint.candidate.reviewed"
+CANDIDATE_PASSABILITY = "firepoint.candidate.passability"
 SURFACE_UPDATED = "firepoint.surface.updated"
 MC_UPDATED = "firepoint.mc.updated"
 EVENT_SUBJECTS = [f"{SUBJECT_ROOT}.{family}.>" for family in ("evidence", "candidate", "surface", "mc")]

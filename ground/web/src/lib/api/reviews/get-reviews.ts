@@ -9,7 +9,13 @@ import { reviewKeys, type ReviewsFilters } from "./keys"
 export const DEFAULT_REVIEWS_LIMIT = 100
 
 export const reviewsSearchParams = (
-  { actor, candidate, toStatus, limit = DEFAULT_REVIEWS_LIMIT }: ReviewsFilters,
+  {
+    actor,
+    candidate,
+    toStatus,
+    eventType,
+    limit = DEFAULT_REVIEWS_LIMIT,
+  }: ReviewsFilters,
   before?: number
 ) => ({
   limit,
@@ -17,6 +23,7 @@ export const reviewsSearchParams = (
   ...(actor ? { actor } : {}),
   ...(candidate ? { candidate } : {}),
   ...(toStatus ? { to_status: toStatus } : {}),
+  ...(eventType ? { event_type: eventType } : {}),
 })
 
 export const getReviews = async (

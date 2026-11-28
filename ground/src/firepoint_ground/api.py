@@ -27,7 +27,18 @@ from .auth_routes import NO_STORE, build_auth_router
 from .db import create_pool
 from .entra import EntraClient
 from .mock_entra import MockEntraClient
-from .schemas import BatchReply, EvidenceBatch, Heartbeat, HeartbeatReply, ImportReply, ReviewIn, ReviewOut, ScreenImport
+from .schemas import (
+    BatchReply,
+    EvidenceBatch,
+    Heartbeat,
+    HeartbeatReply,
+    ImportReply,
+    PassabilityIn,
+    PassabilityOut,
+    ReviewIn,
+    ReviewOut,
+    ScreenImport,
+)
 from .sessions import WRITER, CookieNames, PgSessionStore, SessionStore
 from .settings import Settings, get_settings
 from .storage import ObjectStore
@@ -363,6 +374,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except service.ConflictError as e:
             raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
 
+    @app.post("/api/v1/candidates/{key}/passability", response_model=PassabilityOut)
+    async def passability(key: uuid.UUID, body: PassabilityIn, request: Request, who: Principal = Depends(writer)):
+        try:
+            return await service.set_passability(request.app.state.pool, str(key), body.passability, body.note, body.expected_revision, who.name)
+        except service.NotFoundError as e:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "candidate not found") from e
+        except service.ConflictError as e:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(e)) from e
+        except service.NotApplicableError as e:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
+
+    @app.get("/api/v1/sites")
+    async def sites(request: Request, _: Principal = Depends(reader)):
+        return await service.list_sites(request.app.state.pool)
+
     @app.get("/api/v1/surface")
     async def surface(
         request: Request,
@@ -437,10 +463,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         limit: int = Query(100, ge=1, le=500),
         actor: str | None = Query(None, max_length=200),
         candidate: uuid.UUID | None = Query(None),
-        to_status: str | None = Query(None, pattern="^(pending_review|confirmed|rejected)$"),
+        to_status: str | None = Query(None, pattern="^(pending_review|confirmed|rejected|passable|passable_with_difficulties|not_passable|unassessed)$"),
+        event_type: str | None = Query(None, pattern="^(review|passability)$"),
         _: Principal = Depends(reader),
     ):
-        filters = audit.ReviewFilter(before=before, actor=actor, candidate=str(candidate) if candidate else None, to_status=to_status)
+        filters = audit.ReviewFilter(before=before, actor=actor, candidate=str(candidate) if candidate else None, to_status=to_status, event_type=event_type)
         return await audit.list_reviews(request.app.state.pool, filters, limit)
 
     @app.get("/api/v1/reviews/head")

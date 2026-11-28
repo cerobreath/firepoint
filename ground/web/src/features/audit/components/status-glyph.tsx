@@ -1,7 +1,8 @@
 import type { ReactNode } from "react"
 
 import { cn } from "@/lib/utils"
-import type { ReviewStatus } from "@/types/api"
+import type { AccessState, ReviewStatus } from "@/types/api"
+import { ACCESS_GLYPH_PATH, ACCESS_GLYPH_STROKE } from "@/utils/passability"
 
 const SHAPES: Record<ReviewStatus, ReactNode> = {
   pending_review: (
@@ -29,6 +30,20 @@ const COLOR: Record<ReviewStatus, string> = {
   pending_review: "text-status-pending",
   confirmed: "text-status-confirmed",
   rejected: "text-status-rejected",
+}
+
+export function AccessGlyph({ state }: { state: AccessState }) {
+  return (
+    <svg aria-hidden viewBox="0 0 12 12" className="size-3 shrink-0">
+      <path
+        d={ACCESS_GLYPH_PATH[state]}
+        fill="none"
+        className={ACCESS_GLYPH_STROKE[state]}
+        strokeWidth={1.5}
+        strokeLinecap="round"
+      />
+    </svg>
+  )
 }
 
 export function StatusGlyph({ status }: { status: ReviewStatus }) {

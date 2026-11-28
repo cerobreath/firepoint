@@ -15,6 +15,29 @@ export const reviewStatusSchema = z.enum([
 ])
 export type ReviewStatus = z.infer<typeof reviewStatusSchema>
 
+export const passabilitySchema = z.enum([
+  "passable",
+  "passable_with_difficulties",
+  "not_passable",
+])
+export type Passability = z.infer<typeof passabilitySchema>
+
+export const UNASSESSED = "unassessed"
+
+export const accessStateSchema = z.union([
+  passabilitySchema,
+  z.literal(UNASSESSED),
+])
+export type AccessState = z.infer<typeof accessStateSchema>
+
+export const nearestSiteSchema = z.object({
+  name: z.string(),
+  kind: z.string(),
+  distance_m: z.number(),
+  source: z.string(),
+})
+export type NearestSite = z.infer<typeof nearestSiteSchema>
+
 const geometrySchema = z.object({ type: z.string() }).passthrough()
 
 export const evidenceSchema = z.object({
@@ -33,6 +56,7 @@ export const evidenceSchema = z.object({
   scene_ids: z.array(z.string()),
   attrs: z.record(z.string(), z.unknown()).nullable(),
   geometry: geometrySchema.nullable(),
+  nearest_site: nearestSiteSchema.nullable().optional(),
 })
 export type Evidence = z.infer<typeof evidenceSchema>
 
@@ -48,13 +72,6 @@ export const monteCarloSchema = z.object({
 })
 export type MonteCarlo = z.infer<typeof monteCarloSchema>
 
-export const nearestSiteSchema = z.object({
-  name: z.string(),
-  kind: z.string(),
-  distance_m: z.number(),
-  source: z.string(),
-})
-
 export const reviewEntrySchema = z.object({
   from_status: reviewStatusSchema,
   to_status: reviewStatusSchema,
@@ -63,6 +80,15 @@ export const reviewEntrySchema = z.object({
   at: z.string(),
 })
 export type ReviewEntry = z.infer<typeof reviewEntrySchema>
+
+export const passabilityEntrySchema = z.object({
+  from_status: accessStateSchema,
+  to_status: accessStateSchema,
+  actor: z.string(),
+  note: z.string().nullable(),
+  at: z.string(),
+})
+export type PassabilityEntry = z.infer<typeof passabilityEntrySchema>
 
 export const candidatePropertiesSchema = z.object({
   candidate_key: z.string(),
@@ -84,8 +110,11 @@ export const candidatePropertiesSchema = z.object({
   updated_at: z.string().optional(),
   mc: monteCarloSchema.nullable(),
   mc_at: z.string().nullable(),
+  passability: passabilitySchema.nullable().optional(),
+  passability_changed_at: z.string().nullable().optional(),
   evidence: z.array(evidenceSchema),
   reviews: z.array(reviewEntrySchema).optional(),
+  passability_history: z.array(passabilityEntrySchema).optional(),
   active: z.boolean().optional(),
   superseded_by: z.string().nullable().optional(),
 })
@@ -129,6 +158,37 @@ export const reviewResultSchema = z.object({
   status_changed_at: z.string(),
 })
 export type ReviewResult = z.infer<typeof reviewResultSchema>
+
+export const passabilityResultSchema = z.object({
+  candidate_key: z.string(),
+  passability: passabilitySchema.nullable(),
+  revision: z.number(),
+  passability_changed_at: z.string(),
+})
+export type PassabilityResult = z.infer<typeof passabilityResultSchema>
+
+export const siteSchema = z.object({
+  type: z.literal("Feature"),
+  id: z.string(),
+  geometry: z.object({
+    type: z.literal("Point"),
+    coordinates: z.tuple([z.number(), z.number()]),
+  }),
+  properties: z.object({
+    site_id: z.string(),
+    name: z.string(),
+    kind: z.string(),
+    weight: z.number(),
+    source: z.string(),
+  }),
+})
+export type Site = z.infer<typeof siteSchema>
+
+export const siteCollectionSchema = z.object({
+  type: z.literal("FeatureCollection"),
+  features: z.array(siteSchema),
+})
+export type SiteCollection = z.infer<typeof siteCollectionSchema>
 
 export const surfaceSchema = z.object({
   type: z.literal("FeatureCollection"),
@@ -260,18 +320,41 @@ export const readinessSchema = z.object({
 })
 export type Readiness = z.infer<typeof readinessSchema>
 
-export const auditEntrySchema = z.object({
+const auditEntryBase = {
   seq: z.number(),
   at: z.string(),
   actor: z.string(),
-  from_status: reviewStatusSchema,
-  to_status: reviewStatusSchema,
   candidate_key: z.string(),
   candidate_rank: z.number().nullable(),
   note: z.string().nullable(),
   hash: z.string(),
+}
+
+export const reviewAuditEntrySchema = z.object({
+  ...auditEntryBase,
+  event_type: z.literal("review").optional(),
+  from_status: reviewStatusSchema,
+  to_status: reviewStatusSchema,
 })
+export type ReviewAuditEntry = z.infer<typeof reviewAuditEntrySchema>
+
+export const passabilityAuditEntrySchema = z.object({
+  ...auditEntryBase,
+  event_type: z.literal("passability"),
+  from_status: accessStateSchema,
+  to_status: accessStateSchema,
+})
+export type PassabilityAuditEntry = z.infer<typeof passabilityAuditEntrySchema>
+
+export const auditEntrySchema = z.union([
+  reviewAuditEntrySchema,
+  passabilityAuditEntrySchema,
+])
 export type AuditEntry = z.infer<typeof auditEntrySchema>
+
+export const isPassabilityEntry = (
+  entry: AuditEntry
+): entry is PassabilityAuditEntry => entry.event_type === "passability"
 
 export const auditPageSchema = z.object({
   items: z.array(auditEntrySchema),

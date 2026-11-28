@@ -11,13 +11,13 @@ import {
 } from "@/components/ui/table"
 import { paths } from "@/config/paths"
 import { cn } from "@/lib/utils"
-import type { AuditEntry } from "@/types/api"
+import { type AuditEntry, isPassabilityEntry } from "@/types/api"
 import { formatUtcDayTime } from "@/utils/format-time"
 
 import { actionText, operatorName, parseReason } from "../utils/audit-entries"
 import { freshEntry } from "../utils/audit-motion"
 
-import { StatusGlyph } from "./status-glyph"
+import { AccessGlyph, StatusGlyph } from "./status-glyph"
 
 const MotionTableRow = m.create(TableRow)
 
@@ -101,7 +101,11 @@ export function AuditTable({ rows }: { rows: readonly AuditRow[] }) {
             </TableCell>
             <TableCell className="h-8 border-b border-hairline p-0">
               <span className="flex items-center gap-2">
-                <StatusGlyph status={entry.to_status} />
+                {isPassabilityEntry(entry) ? (
+                  <AccessGlyph state={entry.to_status} />
+                ) : (
+                  <StatusGlyph status={entry.to_status} />
+                )}
                 {actionText(entry)}
               </span>
             </TableCell>

@@ -1,10 +1,43 @@
-import type { Sensor } from "@/types/api"
+import { cn } from "@/lib/utils"
+import type { AccessState, Sensor } from "@/types/api"
+import {
+  ACCESS_GLYPH_PATH,
+  ACCESS_GLYPH_STROKE,
+  ACCESS_STATE_NAME,
+  ACCESS_STATE_SHORT,
+} from "@/utils/passability"
 import {
   SENSOR_GLYPH_PATH,
   SENSOR_GLYPH_STROKE_ONLY,
   SENSOR_KIND_NAME,
   sensorKindsOf,
 } from "@/utils/symbols"
+
+export function AccessTag({
+  state,
+  className,
+}: {
+  state: AccessState
+  className?: string
+}) {
+  return (
+    <span
+      className={cn("flex shrink-0 items-center gap-1 text-text-2", className)}
+    >
+      <svg aria-hidden viewBox="0 0 12 12" className="size-3 shrink-0">
+        <path
+          d={ACCESS_GLYPH_PATH[state]}
+          fill="none"
+          className={ACCESS_GLYPH_STROKE[state]}
+          strokeWidth={1.5}
+          strokeLinecap="round"
+        />
+      </svg>
+      <span className="sr-only">Access route: {ACCESS_STATE_NAME[state]}</span>
+      <span aria-hidden>{ACCESS_STATE_SHORT[state]}</span>
+    </span>
+  )
+}
 
 type SensorGlyphsProps = {
   sensors: Sensor[]

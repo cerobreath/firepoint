@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Status = Literal["pending_review", "confirmed", "rejected"]
+Passability = Literal["passable", "passable_with_difficulties", "not_passable"]
 NulFreeText = Annotated[str, Field(pattern=r"^[^\x00]*$")]
 
 
@@ -51,6 +52,20 @@ class ReviewOut(BaseModel):
     status: Status
     revision: int
     status_changed_at: datetime
+
+
+class PassabilityIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    passability: Passability | None
+    note: str | None = Field(default=None, max_length=2000)
+    expected_revision: int = Field(ge=1)
+
+
+class PassabilityOut(BaseModel):
+    candidate_key: str
+    passability: Passability | None
+    revision: int
+    passability_changed_at: datetime
 
 
 class DeviceOut(BaseModel):
