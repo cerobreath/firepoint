@@ -487,3 +487,25 @@ def test_fire_left_when_the_person_exits_at_the_frame_edge_alerts(tmp_path):
     assert len(fire) == 1, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]
     x, _y, w, _h = fire[0].attrs["bbox_xywh"]
     assert x <= 44 and x + w >= 94
+
+
+def test_person_positions_from_before_a_camera_pan_do_not_suppress_new_hotspots(tmp_path):
+    import cv2
+
+    rng = np.random.default_rng(46)
+    texture = cv2.GaussianBlur(rng.normal(0, 150, (H, W)).astype(np.float32), (0, 0), 4)
+    frames = []
+    for i in range(140):
+        f = np.clip(scene(rng).astype(np.float32) + texture, 0, 255).astype(np.uint8)
+        if i < 40:
+            _person(f, 100 + 8 * i, 200, 230)
+        if 45 <= i < 60:
+            f = np.roll(f, 4 * (i - 44), axis=1)
+        elif i >= 60:
+            f = np.roll(f, 4 * 16, axis=1)
+            f[220:260, 300:340] = 175
+        frames.append(f)
+    node, alerts = _run_node(tmp_path, frames)
+    assert node.camera_moves == 1
+    hotspot = [a for a in alerts if a.attrs["verified"] != "moving" and abs(a.attrs["bbox_xywh"][0] - 300) <= 6]
+    assert len(hotspot) == 1, [(a.attrs["verified"], a.attrs["bbox_xywh"]) for a in alerts]

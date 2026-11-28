@@ -288,6 +288,7 @@ class EdgeNode:
             self.mover_identities.clear()
             self.merged_movers.clear()
             self.regions.clear()
+            self.occupancy.clear()
             self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
             return []
         blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
