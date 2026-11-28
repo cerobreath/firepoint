@@ -41,6 +41,9 @@ export function createMaplibreMock() {
     getLayer(id: string) {
       return this.layers.has(id)
     }
+    setLayerZoomRange(...args: unknown[]) {
+      mapCalls.push({ method: "setLayerZoomRange", args })
+    }
     setLayoutProperty(...args: unknown[]) {
       mapCalls.push({ method: "setLayoutProperty", args })
     }
@@ -80,6 +83,24 @@ export function createMaplibreMock() {
     resize() {}
     remove() {}
   }
+  class FakeMarker {
+    element: HTMLElement
+    lngLat: unknown = null
+    constructor({ element }: { element: HTMLElement }) {
+      this.element = element
+    }
+    setLngLat(lngLat: unknown) {
+      this.lngLat = lngLat
+      return this
+    }
+    addTo() {
+      document.body.appendChild(this.element)
+      return this
+    }
+    remove() {
+      this.element.remove()
+    }
+  }
   class Noop {
     setLngLat() {
       return this
@@ -101,6 +122,7 @@ export function createMaplibreMock() {
     NavigationControl: Noop,
     ScaleControl: Noop,
     Popup: Noop,
+    Marker: FakeMarker,
     LngLatBounds: Noop,
   }
 }

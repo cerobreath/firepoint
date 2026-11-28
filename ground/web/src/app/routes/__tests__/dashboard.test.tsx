@@ -274,7 +274,7 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     await userEvent.click(screen.getByRole("switch", { name: "Probability" }))
     expect(mapCalls).toContainEqual({
       method: "setLayoutProperty",
-      args: ["heat-fill", "visibility", "none"],
+      args: ["heat-fill-r10", "visibility", "none"],
     })
   })
 

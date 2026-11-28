@@ -8,8 +8,10 @@ import {
   formatCellArea,
   heatClassOf,
   heatFeatures,
+  heatFeaturesForAllResolutions,
   MIN_CELL_PX,
   resolutionForZoom,
+  resolutionZoomRanges,
 } from "../h3-aggregation"
 
 const KYIV_LAT = 50.45
@@ -102,5 +104,27 @@ describe("legend cell area", () => {
     expect(formatCellArea(6)).toBe("36 km²")
     expect(formatCellArea(7)).toBe("5.2 km²")
     expect(formatCellArea(10)).toBe("0.015 km²")
+  })
+})
+
+describe("resolutionZoomRanges", () => {
+  it("assigns every zoom to the resolution resolutionForZoom picks", () => {
+    const latitude = 50.3
+    const ranges = resolutionZoomRanges(latitude)
+    for (let zoom = 3; zoom <= 18; zoom += 0.05) {
+      const active = ranges.filter(
+        ({ minzoom, maxzoom }) => zoom >= minzoom && zoom < maxzoom
+      )
+      expect(active).toHaveLength(1)
+      expect(active[0].res).toBe(resolutionForZoom(zoom, latitude))
+    }
+  })
+
+  it("tags every feature with its resolution so one layer per resolution can filter it", () => {
+    const cells = [{ h3: latLngToCell(49.74, 30.69, 10), p: 0.8 }]
+    const collection = heatFeaturesForAllResolutions(cells)
+    expect(new Set(collection.features.map((f) => f.properties.res))).toEqual(
+      new Set([4, 5, 6, 7, 8, 9, 10])
+    )
   })
 })

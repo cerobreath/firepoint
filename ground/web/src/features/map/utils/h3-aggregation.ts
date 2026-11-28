@@ -52,6 +52,40 @@ export function resolutionForZoom(
   return COARSEST_HEAT_RES
 }
 
+export const MAX_MAP_ZOOM = 24
+
+export const zoomWhereCellReaches = (
+  res: number,
+  latitude: number,
+  widthPx = MIN_CELL_PX
+) =>
+  Math.log2(
+    (widthPx * EARTH_CIRCUMFERENCE_M * Math.cos((latitude * Math.PI) / 180)) /
+      (MAPLIBRE_TILE_PX * cellWidthMeters(res))
+  )
+
+export type ResolutionZoomRange = {
+  res: number
+  minzoom: number
+  maxzoom: number
+}
+
+export function resolutionZoomRanges(
+  latitude: number,
+  finest = FINEST_HEAT_RES
+): ResolutionZoomRange[] {
+  const ranges: ResolutionZoomRange[] = []
+  for (let res = COARSEST_HEAT_RES; res <= finest; res++)
+    ranges.push({
+      res,
+      minzoom:
+        res === COARSEST_HEAT_RES ? 0 : zoomWhereCellReaches(res, latitude),
+      maxzoom:
+        res === finest ? MAX_MAP_ZOOM : zoomWhereCellReaches(res + 1, latitude),
+    })
+  return ranges
+}
+
 export const HEAT_CLASSES: HeatClass[] = [1, 2, 3, 4, 5]
 
 export const heatClassOf = (p: number): HeatClass | null => {
@@ -88,7 +122,12 @@ export const scaledCellRing = (h3: string, scale = CELL_DRAW_SCALE) => {
   ])
 }
 
-export type HeatProperties = { h3: string; p: number; heatClass: HeatClass }
+export type HeatProperties = {
+  h3: string
+  p: number
+  heatClass: HeatClass
+  res: number
+}
 
 export function heatFeatures(
   cells: HeatCell[],
@@ -103,11 +142,21 @@ export function heatFeatures(
           type: "Feature",
           id: h3,
           geometry: { type: "Polygon", coordinates: [scaledCellRing(h3)] },
-          properties: { h3, p, heatClass },
+          properties: { h3, p, heatClass, res },
         },
       ]
     }
   )
+  return { type: "FeatureCollection", features }
+}
+
+export function heatFeaturesForAllResolutions(
+  cells: HeatCell[],
+  finest = FINEST_HEAT_RES
+): FeatureCollection<Polygon, HeatProperties> {
+  const features: Feature<Polygon, HeatProperties>[] = []
+  for (let res = COARSEST_HEAT_RES; res <= finest; res++)
+    features.push(...heatFeatures(cells, res).features)
   return { type: "FeatureCollection", features }
 }
 

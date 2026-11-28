@@ -2,6 +2,7 @@ import * as maplibregl from "maplibre-gl"
 import type { GeoJSONSource, MapMouseEvent } from "maplibre-gl"
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url"
 import { useEffect, useMemo, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 
 import { useAppTheme } from "@/hooks/use-app-theme"
 import { useShouldReduceMotion } from "@/hooks/use-should-reduce-motion"
@@ -12,8 +13,9 @@ import type { CoordinateFormat } from "@/utils/coordinates"
 
 import { useNewDetectionPulse } from "../hooks/use-new-detection-pulse"
 import {
-  heatFeatures,
+  heatFeaturesForAllResolutions,
   resolutionForZoom,
+  resolutionZoomRanges,
   surfaceCells,
 } from "../utils/h3-aggregation"
 import {
@@ -23,12 +25,14 @@ import {
   basemapSource,
   dimColor,
   HEAT_PAINT,
+  heatLayerId,
   heatPalette,
   initialStyle,
   LAYER,
   SOURCE,
   WORLD_POLYGON,
 } from "../utils/map-style"
+import { MarkerHosts } from "../utils/marker-hosts"
 import { mergeMarkers, type ProjectedMarker } from "../utils/marker-merge"
 import { scaleBarFor } from "../utils/scale-bar"
 
@@ -48,6 +52,7 @@ const FIT_PADDING = { top: 64, right: 64, bottom: 48, left: 48 }
 const VISIBLE_MARGIN_PX = 64
 const EASE_MS = DURATION.page * 1000
 const ZOOM_MS = DURATION.panel * 1000
+const RANGE_RECALC_LATITUDE_DEG = 1
 
 type MapView = {
   zoom: number
@@ -98,6 +103,9 @@ export function SituationMap({
   const [heatResolution, setHeatResolution] = useState(() =>
     resolutionForZoom(INITIAL_ZOOM, INITIAL_CENTER[1])
   )
+  const [clusterZoom, setClusterZoom] = useState(INITIAL_ZOOM)
+  const markerHosts = useMemo(() => new MarkerHosts(), [])
+  const easedKey = useRef<string | null>(null)
   const [cursor, setCursor] = useState<Position | null>(null)
   const [basemap, setBasemap] = useState<Basemap>("satellite")
   const [showHeat, setShowHeat] = useState(true)
@@ -117,13 +125,25 @@ export function SituationMap({
       attributionControl: false,
     })
     let frame = 0
+    let rangeLatitude = INITIAL_CENTER[1]
     const syncView = () => {
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => setView(viewOf(instance)))
+      frame = requestAnimationFrame(() => {
+        const current = viewOf(instance)
+        setView(current)
+        setHeatResolution(resolutionForZoom(current.zoom, current.lat))
+      })
     }
-    const syncResolution = () => {
+    const applyHeatZoomRanges = (latitude: number) => {
+      rangeLatitude = latitude
+      for (const { res, minzoom, maxzoom } of resolutionZoomRanges(latitude))
+        instance.setLayerZoomRange(heatLayerId(res), minzoom, maxzoom)
+    }
+    const settle = () => {
       const current = viewOf(instance)
-      setHeatResolution(resolutionForZoom(current.zoom, current.lat))
+      setClusterZoom(current.zoom)
+      if (Math.abs(current.lat - rangeLatitude) > RANGE_RECALC_LATITUDE_DEG)
+        applyHeatZoomRanges(current.lat)
     }
     instance.on("style.load", () => {
       instance.addSource(SOURCE.dim, { type: "geojson", data: WORLD_POLYGON })
@@ -137,19 +157,26 @@ export function SituationMap({
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
       })
-      instance.addLayer({
-        id: LAYER.heat,
-        type: "fill",
-        source: SOURCE.heat,
-        paint: HEAT_PAINT,
-      })
+      for (const { res, minzoom, maxzoom } of resolutionZoomRanges(
+        rangeLatitude
+      ))
+        instance.addLayer({
+          id: heatLayerId(res),
+          type: "fill",
+          source: SOURCE.heat,
+          filter: ["==", ["get", "res"], res],
+          minzoom,
+          maxzoom,
+          paint: HEAT_PAINT,
+        })
       setMap(instance)
-      setView(viewOf(instance))
-      syncResolution()
+      syncView()
+      settle()
     })
     instance.on("move", syncView)
     instance.on("resize", syncView)
-    instance.on("zoomend", syncResolution)
+    instance.on("resize", settle)
+    instance.on("moveend", settle)
     instance.on("moveend", () => {
       const bounds = instance.getBounds()
       storeMapViewport([
@@ -168,10 +195,11 @@ export function SituationMap({
     return () => {
       resizeObserver.disconnect()
       cancelAnimationFrame(frame)
+      markerHosts.detach()
       instance.remove()
       setMap(null)
     }
-  }, [])
+  }, [markerHosts])
 
   useEffect(() => {
     if (!map) return
@@ -184,7 +212,7 @@ export function SituationMap({
   useEffect(() => {
     if (!map) return
     const palette = heatPalette()
-    const collection = heatFeatures(surfaceCells(surface), heatResolution)
+    const collection = heatFeaturesForAllResolutions(surfaceCells(surface))
     const source = map.getSource<GeoJSONSource>(SOURCE.heat)
     source?.setData({
       ...collection,
@@ -196,15 +224,16 @@ export function SituationMap({
         },
       })),
     })
-  }, [map, surface, heatResolution])
+  }, [map, surface])
 
   useEffect(() => {
     if (!map) return
-    map.setLayoutProperty(
-      LAYER.heat,
-      "visibility",
-      showHeat ? "visible" : "none"
-    )
+    for (const { res } of resolutionZoomRanges(INITIAL_CENTER[1]))
+      map.setLayoutProperty(
+        heatLayerId(res),
+        "visibility",
+        showHeat ? "visible" : "none"
+      )
   }, [map, showHeat])
 
   useEffect(() => {
@@ -234,17 +263,19 @@ export function SituationMap({
   const selectedCentroid = selected?.properties.centroid
 
   useEffect(() => {
-    if (!map || !selectedCentroid || !fitted.current) return
+    if (!map || !selectedKey || !selectedCentroid || !fitted.current) return
+    if (easedKey.current === selectedKey) return
+    easedKey.current = selectedKey
     const current = viewOf(map)
     if (isComfortablyVisible(map.project(selectedCentroid), current)) return
     map.easeTo({
       center: selectedCentroid,
       duration: reduceMotion ? 0 : EASE_MS,
     })
-  }, [map, selectedCentroid, reduceMotion])
+  }, [map, selectedKey, selectedCentroid, reduceMotion])
 
   const clusters = useMemo(() => {
-    if (!map || !view || !candidates) return []
+    if (!map || !candidates || clusterZoom < 0) return []
     const projected: ProjectedMarker[] = candidates.map((candidate) => {
       const point = map.project(candidate.properties.centroid)
       return {
@@ -257,7 +288,31 @@ export function SituationMap({
       }
     })
     return mergeMarkers(projected, selectedKey)
-  }, [map, view, candidates, selectedKey])
+  }, [map, clusterZoom, candidates, selectedKey])
+
+  useEffect(() => {
+    if (!map) return
+    const centroidByKey = new Map(
+      (candidates ?? []).map((candidate) => [
+        candidate.id,
+        candidate.properties.centroid,
+      ])
+    )
+    markerHosts.place(
+      map,
+      clusters.flatMap((cluster) => {
+        const lngLat = centroidByKey.get(cluster.lead.key)
+        if (!lngLat) return []
+        return [
+          {
+            key: cluster.lead.key,
+            lngLat,
+            raised: cluster.members.some((member) => member.key === selectedKey),
+          },
+        ]
+      })
+    )
+  }, [map, markerHosts, clusters, candidates, selectedKey])
 
   const zoomBy = (direction: 1 | -1) => {
     const options = { duration: reduceMotion ? 0 : ZOOM_MS }
@@ -282,17 +337,16 @@ export function SituationMap({
 
   return (
     <div className="relative size-full overflow-hidden bg-surface-0">
-      <div ref={container} className="size-full" aria-label="Situation map" />
       <div
-        aria-label="Detections on the map"
-        className="pointer-events-none absolute inset-x-0 top-0 bottom-7 overflow-hidden"
-      >
-        {clusters.map((cluster) => (
+        ref={container}
+        className="isolate size-full"
+        aria-label="Situation map"
+      />
+      {clusters.map((cluster) =>
+        createPortal(
           <MapMarker
-            key={cluster.lead.key}
             cluster={cluster}
             x={cluster.lead.x}
-            y={cluster.lead.y}
             containerWidth={view?.width ?? 0}
             selected={cluster.members.some(
               (member) => member.key === selectedKey
@@ -302,9 +356,11 @@ export function SituationMap({
             onPulseEnd={() =>
               cluster.members.forEach((member) => finishPulse(member.key))
             }
-          />
-        ))}
-      </div>
+          />,
+          markerHosts.elementFor(cluster.lead.key),
+          cluster.lead.key
+        )
+      )}
       <div className="absolute top-4 left-4">
         <MapLayerControl
           basemap={basemap}

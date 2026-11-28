@@ -72,7 +72,6 @@ function SelectionReticle() {
 type MapMarkerProps = {
   cluster: MarkerCluster
   x: number
-  y: number
   containerWidth: number
   selected: boolean
   pulsing: boolean
@@ -83,7 +82,6 @@ type MapMarkerProps = {
 export function MapMarker({
   cluster,
   x,
-  y,
   containerWidth,
   selected,
   pulsing,
@@ -101,11 +99,9 @@ export function MapMarker({
       data-marker={lead.key}
       data-pulsing={pulsing || undefined}
       className={cn(
-        "pointer-events-none absolute size-5 -translate-x-1/2 -translate-y-1/2",
-        isClusterDimmed(cluster) && !selected && "opacity-50",
-        selected && "z-10"
+        "pointer-events-none relative size-5",
+        isClusterDimmed(cluster) && !selected && "opacity-50"
       )}
-      style={{ left: x, top: y }}
     >
       {selected && <SelectionReticle />}
       {pulsing && (

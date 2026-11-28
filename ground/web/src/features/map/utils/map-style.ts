@@ -47,8 +47,9 @@ const BASEMAP_SOURCE: Record<Basemap, RasterSourceSpecification> = {
 export const LAYER = {
   base: "base",
   dim: "dim",
-  heat: "heat-fill",
 } as const
+
+export const heatLayerId = (res: number) => `heat-fill-r${res}`
 
 export const SOURCE = {
   base: "base",
