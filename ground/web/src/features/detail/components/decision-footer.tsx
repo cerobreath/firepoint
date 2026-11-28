@@ -95,7 +95,8 @@ export function DecisionFooter({ decision, candidate }: DecisionFooterProps) {
         >
           {mode === "undo" && decision.undo && (
             <UndoRow
-              undo={decision.undo}
+              startedAt={decision.undo.startedAt}
+              shortcut="U"
               busy={decision.busy}
               onUndo={decision.undoConfirm}
             />

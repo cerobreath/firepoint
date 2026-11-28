@@ -15,8 +15,10 @@ import type { CandidateDetailProperties } from "@/types/api"
 import { useDecision } from "../hooks/use-decision"
 import { useDecisionShortcuts } from "../hooks/use-decision-shortcuts"
 import { useDelayedFlag } from "../hooks/use-delayed-flag"
+import { usePassability } from "../hooks/use-passability"
 import { isReopenedBySystem } from "../utils/review-status"
 
+import { AccessSection } from "./access-section"
 import { ConflictAlert } from "./conflict-alert"
 import { DecisionFooter, ReadOnlyFooter } from "./decision-footer"
 import { DetailHeader } from "./detail-header"
@@ -140,6 +142,7 @@ function CandidateView({
 }: CandidateViewProps) {
   const now = useNow(LABEL_REFRESH_MS)
   const decision = useDecision({ candidateKey, candidate, refetch })
+  const assessment = usePassability({ candidateKey, candidate, refetch })
   const refreshCrop = useCropRefresh(refetch)
   const merged = !candidate.active
   const reviewable = canReview && !merged
@@ -157,7 +160,10 @@ function CandidateView({
   const reopened = !decision.undo && isReopenedBySystem(candidate)
   const showHistory =
     !merged && !decision.undo && (candidate.status === "confirmed" || reopened)
-  const conflict = merged ? null : decision.conflict
+  const conflict = merged ? null : (decision.conflict ?? assessment.conflict)
+  const reviewAgain = decision.conflict
+    ? decision.reviewAgain
+    : assessment.reviewAgain
   const showContext = reopened || showHistory || conflict !== null
 
   return (
@@ -177,6 +183,12 @@ function CandidateView({
           evidence={candidate.evidence}
           initiallyHidden={merged}
           onCropExpired={refreshCrop}
+        />
+        <AccessSection
+          candidate={candidate}
+          assessment={assessment}
+          editable={reviewable}
+          now={now}
         />
         <AnimatePresence initial={false}>
           {showContext && (
@@ -200,7 +212,7 @@ function CandidateView({
                 <ConflictAlert
                   seen={conflict.seen}
                   current={candidate}
-                  onReviewAgain={decision.reviewAgain}
+                  onReviewAgain={reviewAgain}
                 />
               )}
             </m.div>

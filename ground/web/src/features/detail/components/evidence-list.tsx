@@ -1,8 +1,12 @@
 import { lazy, Suspense, useRef, useState } from "react"
 
+import { Badge } from "@/components/ui/badge"
 import type { Evidence } from "@/types/api"
+import { isAccessObstruction } from "@/utils/passability"
 
 import {
+  accessSite,
+  corridorName,
   evidenceValue,
   groundMeasures,
   groundSource,
@@ -12,9 +16,12 @@ import {
   groupGroundEvidence,
   hasCrop,
   isGround,
+  isRelativeOnly,
   kindLabel,
   LANE_OF_SENSOR,
   newestFirst,
+  positionSource,
+  staticSeconds,
 } from "../utils/evidence-format"
 import { formatObservedAt, formatUtcClock } from "../utils/timeline"
 
@@ -55,9 +62,61 @@ type GroundRowProps = {
   onOpenCrop: (crop: GroundCrop, trigger: HTMLElement) => void
 }
 
+const formatDistance = (meters: number) =>
+  meters >= 1000
+    ? `${(meters / 1000).toFixed(1)} km`
+    : `${Math.round(meters)} m`
+
+function AccessDetails({ evidence }: { evidence: Evidence }) {
+  const corridor = corridorName(evidence)
+  const seconds = staticSeconds(evidence)
+  const site = accessSite(evidence)
+  const source = positionSource(evidence)
+  return (
+    <>
+      {corridor && (
+        <span className="pt-1 text-sm leading-[18px] text-text-1">
+          {corridor}
+        </span>
+      )}
+      {seconds !== null && (
+        <span className="text-[13px] leading-4 text-text-1">
+          Static {Math.round(seconds)} s
+        </span>
+      )}
+      {site && (
+        <span className="text-[13px] leading-4 text-text-1">
+          {site.name}
+          {site.distanceM !== null && (
+            <span className="text-text-2">
+              {" "}
+              · {formatDistance(site.distanceM)}
+            </span>
+          )}
+        </span>
+      )}
+      {source && (
+        <Badge
+          variant="outline"
+          aria-label={`Position source: ${source.replace(/_/g, " ")}`}
+          className="mt-1 h-[18px] rounded-[2px] border-hairline-strong px-1.5 text-xs font-normal text-text-2"
+        >
+          {source.replace(/_/g, " ")}
+        </Badge>
+      )}
+      {isRelativeOnly(evidence) && (
+        <span className="pt-1 text-xs leading-4 text-text-2">
+          Position is relative to the camera, not surveyed.
+        </span>
+      )}
+    </>
+  )
+}
+
 function GroundRow({ lead, count, onCropExpired, onOpenCrop }: GroundRowProps) {
-  const verdict = groundVerdict(lead)
-  const measures = groundMeasures(lead)
+  const access = isAccessObstruction(lead)
+  const verdict = access ? null : groundVerdict(lead)
+  const measures = access ? null : groundMeasures(lead)
   const earlier = count - 1
   return (
     <li className="flex gap-3 border-t border-hairline pt-1.5">
@@ -86,6 +145,7 @@ function GroundRow({ lead, count, onCropExpired, onOpenCrop }: GroundRowProps) {
         {measures && (
           <span className="text-[13px] leading-4 text-text-1">{measures}</span>
         )}
+        {access && <AccessDetails evidence={lead} />}
         <span className="truncate pt-0.5 text-xs leading-4 text-text-2">
           {groundSource(lead)} · {formatUtcClock(lead.observed_at)}
           {earlier > 0 && ` · ${earlier} earlier`}

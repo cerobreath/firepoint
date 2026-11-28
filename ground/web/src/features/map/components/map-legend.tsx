@@ -8,6 +8,12 @@ import { DURATION, productive, productiveExit } from "@/lib/motion"
 import { cn } from "@/lib/utils"
 import type { ReviewStatus } from "@/types/api"
 import {
+  ACCESS_GLYPH_PATH,
+  ACCESS_MAP_STROKE,
+  ACCESS_STATE_NAME,
+  ACCESS_STATE_ORDER,
+} from "@/utils/passability"
+import {
   SENSOR_GLYPH_PATH,
   SENSOR_KIND_NAME,
   SENSOR_KIND_ORDER,
@@ -232,6 +238,59 @@ export function MapLegend({ resolution, showHeat }: MapLegendProps) {
                       }
                     />
                   ))}
+                </ul>
+              </div>
+              <div className="h-px bg-hairline" />
+              <div className="flex gap-3">
+                <ul
+                  aria-label="Access route"
+                  className="flex min-w-0 flex-1 flex-col gap-1.5"
+                >
+                  {ACCESS_STATE_ORDER.map((state) => (
+                    <KeyRow
+                      key={state}
+                      label={ACCESS_STATE_NAME[state]}
+                      glyph={
+                        <span className="flex size-3 shrink-0 items-center justify-center rounded-xs bg-map-halo">
+                          <svg
+                            aria-hidden
+                            viewBox="0 0 12 12"
+                            className="size-2.5"
+                          >
+                            <path
+                              d={ACCESS_GLYPH_PATH[state]}
+                              fill="none"
+                              className={ACCESS_MAP_STROKE[state]}
+                              strokeWidth={1.5}
+                              strokeLinecap="round"
+                            />
+                          </svg>
+                        </span>
+                      }
+                    />
+                  ))}
+                </ul>
+                <ul
+                  aria-label="Sites"
+                  className="flex min-w-[107px] shrink-0 flex-col gap-1.5"
+                >
+                  <KeyRow
+                    label="Designated site"
+                    glyph={
+                      <svg
+                        aria-hidden
+                        viewBox="0 0 12 12"
+                        className="size-3 shrink-0"
+                      >
+                        <path
+                          d="M2 2h8v8H2ZM6 4v4M4 6h4"
+                          fill="none"
+                          className="stroke-text-2"
+                          strokeWidth={1.25}
+                        />
+                      </svg>
+                    }
+                  />
                 </ul>
               </div>
             </div>

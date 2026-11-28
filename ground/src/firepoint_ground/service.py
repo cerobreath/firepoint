@@ -14,8 +14,9 @@ from shapely.geometry import shape
 from firepoint_eo.contract import SCHEMA_VERSION, Evidence, Sensor, stable_id
 
 from . import audit, bus
+from .evidence import ACCESS_OBSTRUCTION, parse_evidence
 from .heartbeat import liveness
-from .schemas import BatchReply, ImportReply, ReviewOut
+from .schemas import BatchReply, ImportReply, PassabilityOut, ReviewOut
 from .storage import ObjectStore
 
 log = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ log = logging.getLogger(__name__)
 EVIDENCE_IN = Counter("fp_evidence_ingested_total", "Evidence items by outcome", ["source_kind", "sensor", "outcome"])
 BATCH_SECONDS = Histogram("fp_ingest_batch_seconds", "Ingest batch latency", ["source_kind"], buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5))
 REVIEWS = Counter("fp_reviews_total", "Operator reviews", ["status"])
+PASSABILITY_REVIEWS = Counter("fp_passability_reviews_total", "Operator passability assessments", ["passability"])
 
 _JPEG_MAGIC = b"\xff\xd8\xff"
 _FUTURE_SLACK = timedelta(minutes=10)
@@ -36,6 +38,13 @@ class NotFoundError(Exception):
     pass
 
 
+class NotApplicableError(Exception):
+    pass
+
+
+UNASSESSED = "unassessed"
+
+
 def _parse_ts(s: str) -> datetime:
     ts = datetime.fromisoformat(s.replace("Z", "+00:00"))
     if ts.tzinfo is None:
@@ -47,7 +56,7 @@ def validate_item(raw: object, *, allowed_sensors: set[str] | None, max_crop_byt
     if not isinstance(raw, dict):
         raise ValueError("item is not an object")
     try:
-        ev = Evidence.from_dict(raw)
+        ev = parse_evidence(raw)
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f"contract violation: {type(e).__name__}: {e}") from e
     if allowed_sensors is not None and str(ev.sensor) not in allowed_sensors:
@@ -240,7 +249,7 @@ def _site_rows(sites: dict) -> list[tuple]:
 
 _CAND_COLS = """candidate_key::text, fusion_id::text, rank, score, confidence, sensors, first_observed, last_observed,
     ST_AsGeoJSON(geom, 6)::json AS geometry, ST_X(centroid) AS lon, ST_Y(centroid) AS lat, position_uncertainty_m,
-    nearest_site, rationale, status, status_changed_at, revision, created_at, updated_at, mc, mc_at"""
+    nearest_site, rationale, status, status_changed_at, revision, created_at, updated_at, mc, mc_at, passability, passability_changed_at"""
 
 
 def _iso(v: datetime | None) -> str | None:
@@ -251,10 +260,16 @@ async def _evidence_for(conn: asyncpg.Connection, store: ObjectStore, keys: list
     rows = await conn.fetch(
         """SELECT ce.candidate_key::text AS ck, e.evidence_id::text, e.kind, e.sensor, e.observed_at, e.confidence, e.magnitude,
                   e.magnitude_unit, e.area_m2, e.position_uncertainty_m, e.source, e.device_id, e.crop_key, e.scene_ids,
-                  e.payload->'attrs' AS attrs, ST_AsGeoJSON(e.geom, 6)::json AS geometry
+                  e.payload->'attrs' AS attrs, ST_AsGeoJSON(e.geom, 6)::json AS geometry,
+                  CASE WHEN e.kind = $2 THEN (
+                      SELECT jsonb_build_object('name', s.name, 'kind', s.kind, 'source', s.source,
+                                                'distance_m', round(ST_Distance(s.geom::geography, e.centroid::geography)::numeric, 1))
+                      FROM sites s ORDER BY s.geom <-> e.centroid LIMIT 1
+                  ) END AS nearest_site
            FROM candidate_evidence ce JOIN evidence e USING (evidence_id)
            WHERE ce.candidate_key = ANY($1::uuid[]) ORDER BY e.observed_at""",
         keys,
+        ACCESS_OBSTRUCTION,
     )
     out: dict[str, list[dict]] = {}
     for r in rows:
@@ -270,7 +285,7 @@ async def _evidence_for(conn: asyncpg.Connection, store: ObjectStore, keys: list
 def _feature(r: asyncpg.Record, evidence: list[dict]) -> dict:
     d = dict(r)
     geom = d.pop("geometry")
-    for k in ("first_observed", "last_observed", "status_changed_at", "created_at", "updated_at", "mc_at"):
+    for k in ("first_observed", "last_observed", "status_changed_at", "created_at", "updated_at", "mc_at", "passability_changed_at"):
         d[k] = _iso(d[k])
     d["centroid"] = [d.pop("lon"), d.pop("lat")]
     d["evidence"] = evidence
@@ -299,21 +314,36 @@ async def get_candidate(pool: asyncpg.Pool, store: ObjectStore, key: str) -> dic
         if r is None:
             raise NotFoundError(key)
         ev = await _evidence_for(conn, store, [key])
-        hist = await conn.fetch("SELECT from_status, to_status, actor, note, at FROM review_actions WHERE candidate_key = $1::uuid ORDER BY seq", key)
+        hist = await conn.fetch(
+            "SELECT event_type, from_status, to_status, actor, note, at FROM review_actions WHERE candidate_key = $1::uuid ORDER BY seq", key
+        )
     f = _feature(r, ev.get(key, []))
-    f["properties"]["reviews"] = [{**dict(h), "at": _iso(h["at"])} for h in hist]
+    f["properties"].update(split_history([{**dict(h), "at": _iso(h["at"])} for h in hist]))
     return f
+
+
+def split_history(entries: list[dict]) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {"reviews": [], "passability_history": []}
+    target = {audit.EVENT_TYPE_REVIEW: "reviews", audit.EVENT_TYPE_PASSABILITY: "passability_history"}
+    for entry in entries:
+        out[target[entry["event_type"]]].append({k: v for k, v in entry.items() if k != "event_type"})
+    return out
+
+
+async def _lock_for_review(conn: asyncpg.Connection, key: str, expected_revision: int) -> asyncpg.Record:
+    cur = await conn.fetchrow("SELECT status, revision, active, passability FROM candidates WHERE candidate_key = $1::uuid FOR UPDATE", key)
+    if cur is None:
+        raise NotFoundError(key)
+    if not cur["active"]:
+        raise ConflictError("candidate was merged or retired; reload the queue")
+    if cur["revision"] != expected_revision:
+        raise ConflictError(f"revision is {cur['revision']}, expected {expected_revision}: someone changed it")
+    return cur
 
 
 async def review(pool: asyncpg.Pool, key: str, new_status: str, note: str | None, expected_revision: int, actor: str) -> ReviewOut:
     async with pool.acquire() as conn, conn.transaction():
-        cur = await conn.fetchrow("SELECT status, revision, active FROM candidates WHERE candidate_key = $1::uuid FOR UPDATE", key)
-        if cur is None:
-            raise NotFoundError(key)
-        if not cur["active"]:
-            raise ConflictError("candidate was merged or retired; reload the queue")
-        if cur["revision"] != expected_revision:
-            raise ConflictError(f"revision is {cur['revision']}, expected {expected_revision}: someone changed it")
+        cur = await _lock_for_review(conn, key, expected_revision)
         r = await conn.fetchrow(
             """UPDATE candidates SET status = $2, status_changed_at = now(), revision = revision + 1, updated_at = now()
                WHERE candidate_key = $1::uuid RETURNING revision, status_changed_at""",
@@ -330,6 +360,63 @@ async def review(pool: asyncpg.Pool, key: str, new_status: str, note: str | None
     audit.announce_head(audit_entry)
     REVIEWS.labels(new_status).inc()
     return ReviewOut(candidate_key=key, status=new_status, revision=r["revision"], status_changed_at=r["status_changed_at"])
+
+
+async def _has_access_obstruction(conn: asyncpg.Connection, key: str) -> bool:
+    return await conn.fetchval(
+        """SELECT EXISTS (SELECT 1 FROM candidate_evidence ce JOIN evidence e USING (evidence_id)
+                          WHERE ce.candidate_key = $1::uuid AND e.kind = $2)""",
+        key,
+        ACCESS_OBSTRUCTION,
+    )
+
+
+async def set_passability(pool: asyncpg.Pool, key: str, passability: str | None, note: str | None, expected_revision: int, actor: str) -> PassabilityOut:
+    async with pool.acquire() as conn, conn.transaction():
+        cur = await _lock_for_review(conn, key, expected_revision)
+        if not await _has_access_obstruction(conn, key):
+            raise NotApplicableError("passability applies only to detections with access-obstruction evidence")
+        r = await conn.fetchrow(
+            """UPDATE candidates SET passability = $2, passability_changed_at = now(), revision = revision + 1, updated_at = now()
+               WHERE candidate_key = $1::uuid RETURNING revision, passability_changed_at""",
+            key,
+            passability,
+        )
+        audit_entry = await audit.append_review(
+            conn,
+            candidate_key=key,
+            from_status=cur["passability"] or UNASSESSED,
+            to_status=passability or UNASSESSED,
+            actor=actor,
+            note=note,
+            event_type=audit.EVENT_TYPE_PASSABILITY,
+        )
+        await bus.enqueue(
+            conn,
+            bus.CANDIDATE_PASSABILITY,
+            {"candidate_key": key, "from": cur["passability"], "to": passability, "actor": actor, "revision": r["revision"]},
+            msg_id=f"pa:{key}:{r['revision']}",
+        )
+    audit.announce_head(audit_entry)
+    PASSABILITY_REVIEWS.labels(passability or UNASSESSED).inc()
+    return PassabilityOut(candidate_key=key, passability=passability, revision=r["revision"], passability_changed_at=r["passability_changed_at"])
+
+
+async def list_sites(pool: asyncpg.Pool) -> dict:
+    async with pool.acquire() as conn:
+        rows = await conn.fetch("SELECT site_id, name, kind, weight, source, ST_X(geom) AS lon, ST_Y(geom) AS lat FROM sites ORDER BY name, site_id")
+    return {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "id": r["site_id"],
+                "geometry": {"type": "Point", "coordinates": [r["lon"], r["lat"]]},
+                "properties": {"site_id": r["site_id"], "name": r["name"], "kind": r["kind"], "weight": r["weight"], "source": r["source"]},
+            }
+            for r in rows
+        ],
+    }
 
 
 async def list_devices(pool: asyncpg.Pool, *, include_diagnostics: bool) -> list[dict]:

@@ -4,29 +4,35 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { UNDO_WINDOW_MS } from "@/lib/motion"
 
-import type { UndoWindow } from "../hooks/use-decision"
-
 import { undoCountdown } from "./detail-motion"
 
 type UndoRowProps = {
-  undo: UndoWindow
+  startedAt: number
   busy: boolean
   onUndo: () => void
+  label?: string
+  shortcut?: string
 }
 
-export function UndoRow({ undo, busy, onUndo }: UndoRowProps) {
+export function UndoRow({
+  startedAt,
+  busy,
+  onUndo,
+  label = "Detection confirmed",
+  shortcut,
+}: UndoRowProps) {
   const [startFraction] = useState(() =>
-    Math.max(0, 1 - (Date.now() - undo.startedAt) / UNDO_WINDOW_MS)
+    Math.max(0, 1 - (Date.now() - startedAt) / UNDO_WINDOW_MS)
   )
   return (
     <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
         <p aria-live="polite" className="text-[15px] leading-5 text-text-1">
-          Detection confirmed
+          {label}
         </p>
         <Button
           variant="ghost"
-          aria-keyshortcuts="U"
+          aria-keyshortcuts={shortcut}
           disabled={busy}
           onClick={onUndo}
           className="h-7 rounded-[2px] px-2 text-[15px] font-bold text-text-1 hover:bg-surface-3"

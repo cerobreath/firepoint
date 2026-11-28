@@ -1,4 +1,5 @@
-import type { ReviewStatus } from "@/types/api"
+import type { AccessState, ReviewStatus } from "@/types/api"
+import { mostSevereAccess } from "@/utils/passability"
 
 export const MERGE_RADIUS_PX = 24
 export const DIM_SCORE_BELOW = 30
@@ -10,6 +11,7 @@ export type ProjectedMarker = {
   status: ReviewStatus
   x: number
   y: number
+  access?: AccessState | null
 }
 
 export type MarkerCluster = {
@@ -47,6 +49,9 @@ export const clusterLabel = ({ lead, members }: MarkerCluster) =>
   members.length > 1
     ? `${formatMarkerRank(lead.rank)} +${members.length - 1}`
     : formatMarkerRank(lead.rank)
+
+export const clusterAccess = ({ members }: MarkerCluster) =>
+  mostSevereAccess(members.map((member) => member.access ?? null))
 
 export const isClusterDimmed = ({ members }: MarkerCluster) =>
   members.every(

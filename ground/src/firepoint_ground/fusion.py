@@ -15,6 +15,7 @@ from firepoint_eo.fusion import FusionParams, fuse
 from firepoint_eo.sites import Site
 
 from . import audit, bus
+from .evidence import parse_evidence
 from .identity import Persisted, assign
 from .mc import MCParams, simulate
 from .surface import SurfaceParams, cell_area_m2, cell_polygon_wkt
@@ -49,7 +50,7 @@ async def _load(conn: asyncpg.Connection, window_days: int) -> tuple[list[Eviden
         "SELECT payload, observed_at FROM evidence WHERE observed_at >= now() - make_interval(days => $1) ORDER BY evidence_id",
         window_days,
     )
-    evs = [Evidence.from_dict(r["payload"]) for r in rows]
+    evs = [parse_evidence(r["payload"]) for r in rows]
     observed = {e.evidence_id: r["observed_at"] for e, r in zip(evs, rows, strict=True)}
     srows = await conn.fetch("SELECT name, kind, ST_X(geom) AS lon, ST_Y(geom) AS lat, weight, source FROM sites")
     sites = [Site(r["name"], r["kind"], r["lon"], r["lat"], r["weight"], r["source"]) for r in srows]

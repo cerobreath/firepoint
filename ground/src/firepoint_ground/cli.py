@@ -88,8 +88,6 @@ def _device(args, s) -> None:
 
 
 def _import_screen(args, s) -> None:
-    import httpx
-
     d = Path(args.dir)
     body = {"run_name": args.name or d.name, "candidates": json.loads((d / "candidates.geojson").read_text())}
     for key, fname in (("manifest", "screen_manifest.json"), ("sites", "sites.geojson")):
@@ -97,9 +95,26 @@ def _import_screen(args, s) -> None:
             body[key] = json.loads((d / fname).read_text())
     if args.sites:
         body["sites"] = json.loads(Path(args.sites).read_text())
+    _post_import(args, body)
+
+
+def _post_import(args, body: dict) -> None:
+    import httpx
+
     r = httpx.post(args.api.rstrip("/") + "/api/v1/screens:import", json=body, headers={"Authorization": f"Bearer {args.token}"}, timeout=120)
     print(r.status_code, r.text)
     r.raise_for_status()
+
+
+def sites_only_import(path: Path, name: str | None) -> dict:
+    sites = json.loads(path.read_text())
+    if sites.get("type") != "FeatureCollection":
+        raise SystemExit(f"{path} is not a GeoJSON FeatureCollection")
+    return {"run_name": name or f"sites-{path.stem}", "candidates": {"type": "FeatureCollection", "features": []}, "sites": sites}
+
+
+def _import_sites(args, s) -> None:
+    _post_import(args, sites_only_import(Path(args.file), args.name))
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -122,13 +137,19 @@ def main(argv: list[str] | None = None) -> None:
     im.add_argument("--token", required=True)
     im.add_argument("--name")
     im.add_argument("--sites", help="extra sites GeoJSON (Point features: name, kind, weight, source)")
+    si = sub.add_parser("import-sites", help="load designated delivery and emergency-response sites without a screen run")
+    si.add_argument("file", help="sites GeoJSON (Point features: name, kind, weight, source)")
+    si.add_argument("--api", default="http://localhost:8080")
+    si.add_argument("--token", required=True)
+    si.add_argument("--name", help="run name recorded in screen_imports (default: sites-<file stem>)")
     args = p.parse_args(argv)
 
     s = get_settings()
     setup_logging(s.log_level)
     if args.cmd == "device" and args.action != "list" and not args.device_id:
         p.error("device_id is required")
-    {"api": _api, "worker": _worker, "bootstrap": _bootstrap, "device": _device, "import-screen": _import_screen}[args.cmd](args, s)
+    commands = {"api": _api, "worker": _worker, "bootstrap": _bootstrap, "device": _device, "import-screen": _import_screen, "import-sites": _import_sites}
+    commands[args.cmd](args, s)
 
 
 if __name__ == "__main__":

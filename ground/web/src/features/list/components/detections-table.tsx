@@ -16,6 +16,7 @@ import { dispatch } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import type { Candidate, ReviewStatus } from "@/types/api"
 import { formatUtcDayTime } from "@/utils/format-time"
+import { accessStateOf } from "@/utils/passability"
 
 import {
   type ListColumn,
@@ -35,7 +36,7 @@ import {
 } from "../utils/list-rows"
 
 import { SensorGlyph } from "./sensor-glyph"
-import { StatusGlyph } from "./status-glyph"
+import { AccessTag, StatusGlyph } from "./status-glyph"
 
 const MotionTableRow = m.create(TableRow)
 
@@ -165,14 +166,18 @@ function cellContent(id: ListColumnId, candidate: Candidate): ReactNode {
       return formatRank(props.rank)
     case "site": {
       const site = siteLabel(candidate)
+      const access = accessStateOf(props)
       return (
-        <span
-          className={cn(
-            "block truncate",
-            site.named && "text-[15px] leading-[18px] font-bold"
-          )}
-        >
-          {site.text}
+        <span className="flex min-w-0 items-center gap-2">
+          <span
+            className={cn(
+              "block truncate",
+              site.named && "text-[15px] leading-[18px] font-bold"
+            )}
+          >
+            {site.text}
+          </span>
+          {access && <AccessTag state={access} />}
         </span>
       )
     }
