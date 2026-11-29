@@ -1,0 +1,96 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python lint, types and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    services:
+      postgis:
+        image: postgis/postgis:16-3.5
+        env:
+          POSTGRES_USER: firepoint
+          POSTGRES_PASSWORD: firepoint
+          POSTGRES_DB: firepoint
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U firepoint"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+    env:
+      FP_TEST_DATABASE_URL: postgresql://firepoint:firepoint@localhost:5432/firepoint
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            edge/pyproject.toml
+            ground/pyproject.toml
+            eval/pyproject.toml
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e '.[dev]' -e './edge[desktop,dev]' -e './ground[dev]' -e './eval[dev]' mypy
+      - name: Ruff
+        run: |
+          for dir in . edge ground eval; do
+            (cd "$dir" && ruff check . && ruff format --check .)
+          done
+      - name: Mypy
+        run: mypy
+      - name: Screening tests
+        run: python -m pytest -q tests
+      - name: Edge tests
+        working-directory: edge
+        run: python -m pytest -q
+      - name: Ground tests
+        working-directory: ground
+        run: python -m pytest -q
+      - name: Evaluation tests
+        working-directory: eval
+        run: python -m pytest -q
+
+  web:
+    name: Operator console build and tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ground/web
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ground/web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Type check
+        run: npx tsc -b
+      - name: Lint
+        run: npx eslint . --max-warnings 0
+      - name: Tests
+        run: npx vitest run
+      - name: Build
+        run: npx vite build
