@@ -26,7 +26,7 @@ const ranksOf = (candidates: Candidate[]) =>
   buildQueueEntries(candidates, { filter: "all", sort: "score", query: "" })
 
 describe("queue grouping", () => {
-  it("folds the four Site D detections into one group led by #06", () => {
+  it("folds the four site D detections into one group led by #06", () => {
     const entries = groupBySite(kyiv())
     const groups = entries.filter((entry) => entry.kind === "group")
     expect(groups).toHaveLength(1)
@@ -128,13 +128,13 @@ describe("queue tabs and search", () => {
     ["04", 4, true],
     ["4", 4, true],
     ["#4", 1, false],
-    ["site-a", 1, true],
-    ["Fuel", 6, true],
-    ["50.135", 4, true],
+    ["energy site a", 1, true],
+    ["Transport site D", 6, true],
+    ["50.1349", 4, true],
     ["50.1349, 31.87", 4, true],
-    ["30.2446", 4, true],
-    ["36UUB", 1, true],
-    ["36U UB 476", 1, true],
+    ["31.8726", 4, true],
+    ["36UUA", 1, true],
+    ["36U UA 333", 1, true],
     ["35T", 1, false],
   ])("query %s matches #%i: %s", (query, rank, expected) => {
     expect(matchesQuery(byRank(kyiv(), rank), query)).toBe(expected)

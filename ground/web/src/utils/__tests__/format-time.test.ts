@@ -40,7 +40,7 @@ describe("formatUtcClock", () => {
 describe("formatUtcDayTime", () => {
   it.each([
     ["2026-09-12T11:00:00+00:00", "12 Sep 11:00"],
-    ["2026-09-09T23:59:59Z", "28 Sep 23:59"],
+    ["2026-09-09T23:59:59Z", "09 Sep 23:59"],
     ["2026-11-28T16:36:00+02:00", "28 Nov 14:36"],
   ])("%s reads %s in UTC", (iso, label) => {
     expect(formatUtcDayTime(iso)).toBe(label)

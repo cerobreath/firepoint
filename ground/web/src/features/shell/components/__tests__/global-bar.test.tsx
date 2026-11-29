@@ -428,11 +428,11 @@ describe("global-search", () => {
     const search = await screen.findByRole("searchbox", {
       name: "Search by ID, place or MGRS",
     })
-    await userEvent.type(search, "Site B (synthetic)")
-    expect(search).toHaveValue("Site B (synthetic)")
+    await userEvent.type(search, "Energy site B")
+    expect(search).toHaveValue("Energy site B")
     await waitFor(() =>
       expect(new URLSearchParams(router.state.location.search).get("q")).toBe(
-        "Site B (synthetic)"
+        "Energy site B"
       )
     )
   })

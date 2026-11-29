@@ -32,7 +32,9 @@ describe("mock ground station: Kyiv dataset", () => {
     expect(features.map((f) => f.properties.rank)).toEqual([
       1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ])
-    expect(features[0].properties.nearest_site?.name).toBe("Energy site A (synthetic)")
+    expect(features[0].properties.nearest_site?.name).toBe(
+      "Energy site A (synthetic)"
+    )
   })
 
   it("filters by bbox and limit", async () => {

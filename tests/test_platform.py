@@ -141,6 +141,14 @@ def test_config_rejects_unknown_keys_and_parses_center(tmp_path):
         load(p)
 
 
+def test_shipped_example_config_loads():
+    cfg = load(Path(__file__).resolve().parents[1] / "configs" / "example.toml")
+    assert cfg.name == "example-site"
+    assert cfg.bbox == (30.660, 49.725, 30.715, 49.758)
+    assert cfg.event.tzinfo is not None
+    assert cfg.validation.placebo_days == 30
+
+
 def test_frp_parsing_filters_bbox(tmp_path):
     netCDF4 = pytest.importorskip("netCDF4")
     f = tmp_path / "FRP_in.nc"

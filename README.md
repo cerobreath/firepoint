@@ -41,16 +41,16 @@ Both files `chmod 600`. Environment variables with the same names take precedenc
 
 ```sh
 # Full screening from a config (exit 0 = ok, 3 = degraded: a sensor failed, the others still ran)
-.venv/bin/firepoint-eo screen configs/example-site.toml
+.venv/bin/firepoint-eo screen configs/example.toml
 
 # Replay with no network (everything is in the content-addressed cache)
-.venv/bin/firepoint-eo --offline screen configs/example-site.toml
+.venv/bin/firepoint-eo --offline screen configs/example.toml
 
 # Single tools
-.venv/bin/firepoint-eo scenes --bbox 31.05,50.40,31.15,50.46 --start 2026-09-20 --end 2026-11-27
-.venv/bin/firepoint-eo fires  --bbox 29.8,50.0,31.4,50.9 --start 2026-09-25 --end 2026-11-26 --out fires.geojson
-.venv/bin/firepoint-eo burn   --center 49.742,30.677 --radius-m 2000 --event 2026-09-09T06:00:00 --frp fires.geojson --out out/s2
-.venv/bin/firepoint-eo change --center 50.217,31.602 --method pwtt --event 2026-09-20T12:00:00
+.venv/bin/firepoint-eo scenes --bbox 30.660,49.725,30.715,49.758 --start 2026-08-01 --end 2026-09-11
+.venv/bin/firepoint-eo fires  --bbox 30.4,49.5,30.9,50.0 --start 2026-08-10 --end 2026-08-25 --out fires.geojson
+.venv/bin/firepoint-eo burn   --center 49.7415,30.6875 --radius-m 2000 --event 2026-08-15T06:00:00 --frp fires.geojson --out out/s2
+.venv/bin/firepoint-eo change --center 49.7415,30.6875 --method pwtt --event 2026-08-15T06:00:00
 ```
 
 Add `--log-format json` for structured logs. Run from the repo root so the default `data/firepoint/` paths resolve.
@@ -59,8 +59,8 @@ Add `--log-format json` for structured logs. Run from the repo root so the defau
 
 ```toml
 name = "example-site"
-[aoi]        center = [49.742, 30.677]   radius_m = 2000     # or bbox = [min_lon, min_lat, max_lon, max_lat]
-[event]      time = "2026-09-09T06:00:00Z"
+[aoi]        center = [49.7415, 30.6875]   radius_m = 2000     # or bbox = [min_lon, min_lat, max_lon, max_lat]
+[event]      time = "2026-08-15T06:00:00Z"
 [output]     dir = "data/firepoint/screen/example-site"
 [sites]      osm = true   designated = "sites.geojson"      # Point features: name, kind, weight (1.0 = delivery site)
 [s1]         method = "pwtt"  before_days = 90  max_before = 15  min_coverage = 0.95
@@ -84,24 +84,26 @@ name = "example-site"
   reference, both covered by tests: t is mapped to an equivalent z before Stouffer (raw t with df~5-10
   crosses 3.3 on pure speckle), and with one post scene the pooled pre variance uses df = n_pre - 1.
   Scene QC drops acquisitions with gaps (<98% of AOI valid); tracks must cover ≥95% of the AOI.
-- **Placebo control**: the same S1 run with the event moved back N days. On Site B (21.09.2026) and
-  Site A (09.09.2026) the placebo produced more zones than the real event, so S1 alone is **not**
+- **Placebo control**: the same S1 run with the event moved back N days. On both validated cases
+  (Case A and Case B below) the placebo produced more zones than the real event, so S1 alone is **not**
   evidence of a strike at those sites; its weight is halved automatically and the reason is in each item.
 - **S2**: NHI active fire picks up cloud edges and metal roofs. Guards: B12 > B8A, SCL 9/10/11 excluded,
   pixels hot before the event removed, 3-day window. dNBR in autumn mostly measures harvest, so a scar
   only counts when thermal evidence (S2 fire or S3 FRP) is within 300 m.
 - **S3 FRP** pixels are ~1 km: they *support* sharp clusters inside their circle and never merge them.
 - **Confidence values are heuristic**, not calibrated probabilities. Calibrating them needs a labelled
-  backtest (UNOSAT 2022 Irpin/Hostomel damage points); see `sources.py`.
+  backtest (UNOSAT damage assessment points); see `sources.py`.
 - Sentinel-1 at 10-20 m cannot see damage inside buildings, single vehicles or poles. That is the job of
   the ground thermal camera, which is the reason this module exists.
 
 ## Validated cases (real data, 2026)
 
+Case identities, dates and coordinates are withheld under martial-law publication restrictions; the configs for these runs are kept outside the public repository, and `configs/example.toml` is a synthetic stand-in.
+
 | Case | S3 | S2 | S1 | Result |
 |---|---|---|---|---|
-| Site A, 09.09 | 2 hotspots 08:00 UTC, 22-24 MW | active fire + smoke at the complex ~09:00 UTC | 8 zones, placebo failed | #1 candidate seen by all three, confidence 0.96 |
-| Site B, 21.09 (night) | no overpass during the strike | no fire | 7 zones, placebo failed | S1 only, confidence 0.22: correctly *not* confident |
+| Case A: industrial fire, Kyiv oblast, autumn 2026 | 2 hotspots 08:00 UTC, 22-24 MW | active fire + smoke at the complex ~09:00 UTC | 8 zones, placebo failed | #1 candidate seen by all three, confidence 0.96 |
+| Case B: night event at an energy facility, Kyiv oblast, autumn 2026 | no overpass during the event | no fire | 7 zones, placebo failed | S1 only, confidence 0.22: correctly *not* confident |
 
 ## Quotas
 

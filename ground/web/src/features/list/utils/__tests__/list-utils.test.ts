@@ -59,7 +59,7 @@ describe("list-rows", () => {
       properties: {
         ...candidate.properties,
         nearest_site: null,
-        centroid: [31.8726, 50.135] as [number, number],
+        centroid: [31.8726, 50.1349] as [number, number],
       },
     }
     expect(siteLabel(unnamed)).toEqual({
