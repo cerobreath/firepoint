@@ -195,6 +195,7 @@ def test_screen_degrades_when_a_sensor_fails(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(screen_mod, "hotspots", lambda *a, **k: ([], []))
     monkeypatch.setattr(screen_mod, "run_s1", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("CDSE down")))
+    monkeypatch.setattr(screen_mod, "fetch_roads", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Overpass down")))
 
     def fake_burn(bbox, event, out_dir, *a, **k):
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -211,6 +212,7 @@ def test_screen_degrades_when_a_sensor_fails(tmp_path, monkeypatch):
     manifest, code = screen_mod.screen(load(p))
     assert code == 3 and manifest["status"] == "degraded"
     assert manifest["stages"]["s1_change"]["status"] == "failed" and "CDSE down" in manifest["stages"]["s1_change"]["error"]
+    assert manifest["stages"]["roads"]["status"] == "failed" and "s2_roads" not in manifest["stages"]
     assert manifest["candidates"]["total"] == 1
     out = json.loads(Path(tmp_path / "out" / "candidates.geojson").read_text())
     assert out["features"][0]["properties"]["status"] == "pending_review"

@@ -10,19 +10,26 @@ from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from shapely.geometry import box
+
 from . import __version__
+from .access import assess, routes_geojson, segments_geojson, tasks_geojson
 from .cache import DiskCache
 from .change import ChangeParams
 from .config import ScreenConfig
-from .contract import SCHEMA_VERSION, Evidence
+from .contract import SCHEMA_VERSION, Evidence, EvidenceKind, Sensor
 from .frp import hotspots
 from .fusion import FusionParams, fuse
 from .obs import METRICS, timed
-from .pipeline import RunConfig, _expand
+from .pipeline import RunConfig, _expand, make_grid
 from .pipeline import run as run_s1
+from .roads import RoadParams, build_network, criticality, fetch_roads, select_access_sites, site_access
+from .s1roads import components as s1_road_components
+from .s1roads import s1_road_evidence
 from .s2burn import BurnParams, run_burn
+from .s2roads import run_road_change
 from .sites import fetch_osm, load_designated
-from .sources import s1_evidence, s2_evidence, s3_evidence
+from .sources import s1_evidence, s2_evidence, s2_road_evidence, s3_evidence
 
 log = logging.getLogger(__name__)
 
@@ -117,51 +124,6 @@ def screen(cfg: ScreenConfig, offline: bool = False) -> tuple[dict, int]:
             "summary": {"active_fire": sum(e.kind == "active_fire" for e in ev), "burn_scars_confirmed": m.get("burn_scars_confirmed"), "note": m.get("note")},
         }
 
-    jobs = {k: f for k, f, on in (("s1_change", _s1, cfg.s1.enabled), ("s2_burn", _s2, cfg.s2.enabled)) if on}
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futs = {k: pool.submit(guarded, k, f) for k, f in jobs.items()}
-        for _k, fu in futs.items():
-            r = fu.result()
-            if r:
-                evidence += r["evidence"]
-
-    if cfg.validation.placebo_days > 0 and cfg.s1.enabled:
-
-        def _placebo():
-            fake = cfg.event - timedelta(days=cfg.validation.placebo_days)
-            run_s1(_s1_cfg(cfg, fake, out / "s1_placebo", offline))
-            n_fake = len(json.loads((out / "s1_placebo" / "zones.geojson").read_text())["features"])
-            n_real = stages.get("s1_change", {}).get("zones")
-            ratio = (n_real / n_fake) if (n_real is not None and n_fake) else None
-            return {
-                "summary": {
-                    "placebo_event": fake.isoformat(),
-                    "zones_placebo": n_fake,
-                    "zones_real": n_real,
-                    "real_to_placebo": round(ratio, 2) if ratio is not None else None,
-                    "verdict": None
-                    if ratio is None
-                    else ("signal above background" if ratio >= cfg.validation.min_real_to_placebo else "NOT distinguishable from background"),
-                }
-            }
-
-        guarded("validation_placebo", _placebo)
-        v = stages.get("validation_placebo", {})
-        if v.get("verdict") == "NOT distinguishable from background":
-            w = cfg.validation.failed_weight
-            evidence = [
-                replace(
-                    e,
-                    confidence=round(e.confidence * w, 3),
-                    evidence_id=e.evidence_id,
-                    attrs={**e.attrs, "downweighted": f"placebo ratio {v.get('real_to_placebo')} < {cfg.validation.min_real_to_placebo}"},
-                )
-                if e.sensor == "sentinel-1"
-                else e
-                for e in evidence
-            ]
-            v["s1_confidence_weight"] = w
-
     sites = []
 
     def _sites():
@@ -172,6 +134,129 @@ def screen(cfg: ScreenConfig, offline: bool = False) -> tuple[dict, int]:
         return {"summary": {"sites": len(s)}}
 
     guarded("sites", _sites)
+
+    rc = cfg.roads
+    road_params = RoadParams(margin_m=rc.margin_m, gateway_min_m=rc.gateway_min_m, max_routes=rc.max_routes, site_ring_m=rc.site_ring_m, max_sites=rc.max_sites)
+    road: dict = {}
+    if rc.enabled:
+
+        def _roads():
+            grid = make_grid(cfg.bbox, 10.0)
+            net = build_network(fetch_roads(_expand(cfg.bbox, road_params.margin_m), cache, offline), grid.epsg)
+            chosen = select_access_sites(sites, box(*grid.bbox_utm), grid.epsg, road_params.max_sites)
+            tree = net.tree()
+            accesses = [site_access(net, site, road_params, tree) for site in chosen]
+            road.update(net=net, accesses=accesses, crit=criticality(accesses))
+            return {
+                "summary": {
+                    "segments": len(net.segments),
+                    "access_sites": len(accesses),
+                    "access_routes": sum(len(a.routes) for a in accesses),
+                    "corridor_segments": len(road["crit"]),
+                    "off_network_sites": [a.site.name for a in accesses if a.node is None],
+                }
+            }
+
+        guarded("roads", _roads)
+
+    def _s2r():
+        m = run_road_change(cfg.bbox, cfg.event, out / "s2_roads", cache, road["net"], offline, rc.s2_pre_days, rc.s2_post_days)
+        ev = s2_road_evidence(out / "s2_roads")
+        return {"evidence": ev, "summary": {"components": m.get("components"), "placebo": m.get("placebo"), "note": m.get("note")}}
+
+    has_net = "net" in road
+    jobs = {
+        k: f
+        for k, f, on in (
+            ("s1_change", _s1, cfg.s1.enabled),
+            ("s2_burn", _s2, cfg.s2.enabled),
+            ("s2_roads", _s2r, cfg.s2.enabled and rc.s2_change and has_net),
+        )
+        if on
+    }
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futs = {k: pool.submit(guarded, k, f) for k, f in jobs.items()}
+        for _k, fu in futs.items():
+            r = fu.result()
+            if r:
+                evidence += r["evidence"]
+
+    if has_net and rc.s1_sampling and cfg.s1.method == "pwtt" and stages.get("s1_change", {}).get("status") == "ok":
+
+        def _s1r():
+            ev = s1_road_evidence(out / "s1", road["net"])
+            return {"evidence": ev, "summary": {"components": len(ev)}}
+
+        r = guarded("s1_roads", _s1r)
+        if r:
+            evidence += r["evidence"]
+
+    if cfg.validation.placebo_days > 0 and cfg.s1.enabled:
+
+        def _placebo():
+            fake = cfg.event - timedelta(days=cfg.validation.placebo_days)
+            run_s1(_s1_cfg(cfg, fake, out / "s1_placebo", offline))
+            n_fake = len(json.loads((out / "s1_placebo" / "zones.geojson").read_text())["features"])
+            n_real = stages.get("s1_change", {}).get("zones")
+            summary = {
+                "placebo_event": fake.isoformat(),
+                "zones_placebo": n_fake,
+                "zones_real": n_real,
+                **_verdict(n_real, n_fake, cfg.validation.min_real_to_placebo),
+            }
+            if "components" in stages.get("s1_roads", {}):
+                n_fake_road = len(s1_road_components(out / "s1_placebo", road["net"]))
+                n_real_road = stages["s1_roads"]["components"]
+                summary["roads"] = {
+                    "components_placebo": n_fake_road,
+                    "components_real": n_real_road,
+                    **_verdict(n_real_road, n_fake_road, cfg.validation.min_real_to_placebo),
+                }
+            return {"summary": summary}
+
+        guarded("validation_placebo", _placebo)
+        v = stages.get("validation_placebo", {})
+        if v.get("verdict") == FAILED:
+            evidence = _downweight(evidence, _is_s1_zone, v.get("real_to_placebo"), cfg)
+            v["s1_confidence_weight"] = cfg.validation.failed_weight
+        if (v.get("roads") or {}).get("verdict") == FAILED:
+            evidence = _downweight(evidence, _is_s1_road, v["roads"].get("real_to_placebo"), cfg)
+            v["roads"]["s1_road_confidence_weight"] = cfg.validation.failed_weight
+
+    s2r_placebo = stages.get("s2_roads", {}).get("placebo") or {}
+    if s2r_placebo.get("status") == "ok":
+        s2r_placebo.update(_verdict(s2r_placebo["components_real"], s2r_placebo["components_placebo"], cfg.validation.min_real_to_placebo))
+        if s2r_placebo["verdict"] == FAILED:
+            evidence = _downweight(evidence, _is_s2_road, s2r_placebo["real_to_placebo"], cfg)
+            s2r_placebo["confidence_weight"] = cfg.validation.failed_weight
+
+    access_summary = None
+    if has_net:
+
+        def _access():
+            res = assess(evidence, road["net"], road["accesses"], road["crit"], road_params)
+            d = out / "access"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "road_segments.geojson").write_text(json.dumps(segments_geojson(road["net"], res), ensure_ascii=False))
+            (d / "routes.geojson").write_text(json.dumps(routes_geojson(road["net"], road["accesses"], res.alternatives), ensure_ascii=False))
+            (d / "camera_tasks.geojson").write_text(json.dumps(tasks_geojson(res.tasks), indent=1, ensure_ascii=False))
+            (d / "sites_access.json").write_text(json.dumps(res.sites, indent=1, ensure_ascii=False))
+            summary = {
+                "camera_tasks": len(res.tasks),
+                "sites_at_risk": sum(1 for r in res.sites if r.get("status") not in ("no_indication", "off_network")),
+            }
+            return {"evidence": res.evidence, "sites": res.sites, "tasks": res.tasks, "summary": summary}
+
+        r = guarded("access", _access)
+        if r:
+            evidence = r["evidence"]
+            access_summary = {
+                "sites": r["sites"],
+                "camera_tasks_top": [
+                    {k: t[k] for k in ("order", "task_id", "road", "look_at", "indication", "obstruction_likelihood", "criticality", "sites")}
+                    for t in r["tasks"][:10]
+                ],
+            }
 
     with timed("fusion"):
         cands = fuse(evidence, sites)
@@ -207,10 +292,42 @@ def screen(cfg: ScreenConfig, offline: bool = False) -> tuple[dict, int]:
                 for c in cands[:10]
             ],
         },
+        "access": access_summary,
         "metrics": METRICS.snapshot(),
     }
     (out / "screen_manifest.json").write_text(json.dumps(manifest, indent=1, ensure_ascii=False))
     return manifest, (3 if degraded else 0)
+
+
+FAILED = "NOT distinguishable from background"
+
+
+def _verdict(n_real: int | None, n_fake: int | None, min_ratio: float) -> dict:
+    ratio = (n_real / n_fake) if (n_real is not None and n_fake) else None
+    if ratio is None:
+        return {"real_to_placebo": None, "verdict": None}
+    return {"real_to_placebo": round(ratio, 2), "verdict": "signal above background" if ratio >= min_ratio else FAILED}
+
+
+def _is_s1_zone(e: Evidence) -> bool:
+    return e.sensor == Sensor.S1 and e.attrs.get("scope") != "road"
+
+
+def _is_s1_road(e: Evidence) -> bool:
+    return e.sensor == Sensor.S1 and e.attrs.get("scope") == "road"
+
+
+def _is_s2_road(e: Evidence) -> bool:
+    return e.kind == EvidenceKind.ROAD_SURFACE_CHANGE
+
+
+def _downweight(evidence: list[Evidence], match, ratio, cfg: ScreenConfig) -> list[Evidence]:
+    w = cfg.validation.failed_weight
+    note = f"placebo ratio {ratio} < {cfg.validation.min_real_to_placebo}"
+    return [
+        replace(e, confidence=round(e.confidence * w, 3), evidence_id=e.evidence_id, attrs={**e.attrs, "downweighted": note}) if match(e) else e
+        for e in evidence
+    ]
 
 
 def _count(items) -> dict:

@@ -9,6 +9,7 @@ from shapely import STRtree
 from shapely.geometry import Point, mapping, shape
 from shapely.ops import unary_union
 
+from .access import access_boost, access_rationale, site_task
 from .contract import Evidence, InspectionCandidate, stable_id
 from .geo import reproject
 from .sites import Site
@@ -21,6 +22,7 @@ class FusionParams:
     site_gain: float = 1.5
     sharp_max_m: float = 100.0
     locate_max_m: float = 500.0
+    access_gain: float = 1.0
 
 
 class _UF:
@@ -113,9 +115,12 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
         if site_info:
             rationale.append(f"near {site_info['kind']} '{site_info['name']}' at {site_info['distance_m']:.0f} m")
 
+        access_factor, access, task = access_boost(ev, params.access_gain)
+        if access:
+            rationale.append(access_rationale(access))
         area = sum(e.area_m2 or 0.0 for e in ev)
         size = 1.0 + math.log1p(area / 1000.0) / 5.0
-        raw = conf * (1.0 + params.site_gain * boost) * size
+        raw = conf * (1.0 + params.site_gain * boost) * size * access_factor
         lon, lat = inv(c.x, c.y)
         out.append(
             InspectionCandidate(
@@ -132,6 +137,8 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
                 evidence=ev,
                 nearest_site=site_info,
                 rationale=rationale,
+                access=access,
+                camera_task=task or site_task(ev, (round(lon, 6), round(lat, 6)), radius_m),
             )
         )
 

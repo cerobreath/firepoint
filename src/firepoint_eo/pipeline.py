@@ -274,6 +274,7 @@ def _pwtt_result(stacks: list[TrackStack], cfg: RunConfig) -> tuple[ChangeResult
         not_water=~water,
         reference_vv_db=ref_vv_db.astype(np.float32),
         stats=stats,
+        point_z=np.where(valid, r["t_raw"], np.nan).astype(np.float32),
     )
     return res, r["track_z"]
 
@@ -292,6 +293,9 @@ def _write_outputs(cfg, grid, transform, track, before, after, result: ChangeRes
         ds.write(result.delta_db, 1)
     with rasterio.open(out / "zones.tif", "w", dtype="int32", nodata=0, **profile) as ds:
         ds.write(result.labels, 1)
+    point_z = result.point_z if result.point_z is not None else result.zscore
+    with rasterio.open(out / "point_z.tif", "w", dtype="float32", nodata=np.nan, **profile) as ds:
+        ds.write(point_z.astype(np.float32), 1)
 
     (out / "zones.geojson").write_text(json.dumps(to_geojson(zones, grid.epsg), indent=1))
     (out / "sites.geojson").write_text(json.dumps(_sites_geojson(sites), indent=1))
