@@ -5,7 +5,6 @@ import {
   bestRanked,
   type DetectionBannerAction,
   detectionBannerReducer,
-  heldUntil,
   initialDetectionBannerState,
   isHighPriority,
 } from "../detection-banner-policy"
@@ -36,30 +35,15 @@ describe("detection banner policy (ISA-18.2 rate limit)", () => {
     expect(bestRanked(state.shown)?.key).toBe("b")
   })
 
-  it("holds arrivals after a closed banner until ten minutes have passed", () => {
-    const held = run([
+  it("keeps the banner closed for ten minutes and leaves new arrivals to the notification list", () => {
+    const state = run([
       arrived("a", 2, T0),
       { type: "closed" },
       arrived("b", 1, T0 + 60_000),
       arrived("c", 3, T0 + 120_000),
     ])
-    expect(held.shown).toEqual([])
-    expect(held.held.map((arrival) => arrival.key)).toEqual(["b", "c"])
-    expect(heldUntil(held)).toBe(T0 + BANNER_WINDOW_MS)
-
-    const early = detectionBannerReducer(held, {
-      type: "window-elapsed",
-      at: T0 + BANNER_WINDOW_MS - 1,
-    })
-    expect(early.shown).toEqual([])
-
-    const released = detectionBannerReducer(held, {
-      type: "window-elapsed",
-      at: T0 + BANNER_WINDOW_MS,
-    })
-    expect(released.shown.map((arrival) => arrival.key)).toEqual(["b", "c"])
-    expect(released.held).toEqual([])
-    expect(released.lastShownAt).toBe(T0 + BANNER_WINDOW_MS)
+    expect(state.shown).toEqual([])
+    expect(state.lastShownAt).toBe(T0)
   })
 
   it("shows a single banner again once the window has passed", () => {
@@ -78,7 +62,6 @@ describe("detection banner policy (ISA-18.2 rate limit)", () => {
       arrived("a", 2, T0 + 2 * BANNER_WINDOW_MS),
     ])
     expect(state.shown).toEqual([])
-    expect(state.held).toEqual([])
   })
 
   it("drops a retired detection from the banner", () => {

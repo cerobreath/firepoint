@@ -18,7 +18,7 @@ export default function ListRoute() {
         else updated.delete(PANE_PARAM)
         return updated
       },
-      { replace: true },
+      { replace: true }
     )
 
   return (

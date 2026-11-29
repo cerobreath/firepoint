@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useReducer } from "react"
+import { useCallback, useReducer } from "react"
 
 import { useStreamEvent } from "@/lib/live-stream"
 
+import { recordDetection } from "../stores/notification-center"
 import {
   detectionBannerReducer,
-  heldUntil,
   initialDetectionBannerState,
   isHighPriority,
 } from "../utils/detection-banner-policy"
@@ -21,22 +21,18 @@ export function useDetectionBanner() {
       return
     }
     if (payload.change !== "created" || !isHighPriority(payload.rank)) return
+    const at = Date.now()
+    recordDetection({
+      candidateKey: payload.candidate_key,
+      rank: payload.rank,
+      at,
+    })
     dispatch({
       type: "arrived",
       arrival: { key: payload.candidate_key, rank: payload.rank },
-      at: Date.now(),
+      at,
     })
   })
-
-  const releaseAt = heldUntil(state)
-  useEffect(() => {
-    if (releaseAt === null) return
-    const timer = setTimeout(
-      () => dispatch({ type: "window-elapsed", at: Date.now() }),
-      Math.max(0, releaseAt - Date.now())
-    )
-    return () => clearTimeout(timer)
-  }, [releaseAt])
 
   const close = useCallback(() => dispatch({ type: "closed" }), [])
 

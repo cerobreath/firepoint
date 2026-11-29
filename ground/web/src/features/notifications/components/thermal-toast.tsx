@@ -1,12 +1,7 @@
 import { Button } from "@/components/ui/button"
 
-import { formatClockMinutes } from "../utils/notification-format"
-
-export type ThermalNotice = {
-  evidenceId: string
-  device: string
-  receivedAt: number
-}
+import type { ThermalNotice } from "../stores/notification-center"
+import { formatClockMinutes, hitsLabel } from "../utils/notification-format"
 
 type ThermalToastProps = {
   notice: ThermalNotice
@@ -26,7 +21,8 @@ export function ThermalToast({ notice, onShow }: ThermalToastProps) {
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-[15px] leading-[18px]">Thermal anomaly</span>
         <span className="truncate text-[13px] leading-4 text-text-2">
-          {notice.device} · {formatClockMinutes(notice.receivedAt)}
+          {notice.device} · {hitsLabel(notice.count)} ·{" "}
+          {formatClockMinutes(notice.at)}
         </span>
       </div>
       <Button

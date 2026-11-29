@@ -48,9 +48,10 @@ export const DATA_AGE_FIT_CLASS = "group-data-[fit=5]/bar:hidden"
 
 type GlobalBarProps = {
   account: (nameClassName: string) => ReactNode
+  notifications?: ReactNode
 }
 
-export function GlobalBar({ account }: GlobalBarProps) {
+export function GlobalBar({ account, notifications }: GlobalBarProps) {
   const bar = useRef<HTMLElement>(null)
   const status = useRef<HTMLDivElement>(null)
   useFitToWidth(bar, status, NARROWEST_LEVEL)
@@ -88,6 +89,7 @@ export function GlobalBar({ account }: GlobalBarProps) {
         <div className={CLOCK_FIT_CLASS}>
           <UtcClock />
         </div>
+        {notifications}
         {account(ACCOUNT_NAME_FIT_CLASS)}
       </div>
     </header>

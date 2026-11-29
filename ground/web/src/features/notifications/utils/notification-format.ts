@@ -43,5 +43,26 @@ export const deviceOfSource = (source: string | undefined) =>
 export const formatClockMinutes = (epochMs: number) =>
   `${new Date(epochMs).toISOString().slice(11, 16)} UTC`
 
-export const aggregateLabel = (count: number) =>
-  `${count} new high-priority detections`
+const MINUTE_MS = 60_000
+const HOUR_MS = 60 * MINUTE_MS
+
+export function formatNoticeAge(at: number, now: number) {
+  const age = Math.max(0, now - at)
+  if (age < MINUTE_MS) return "just now"
+  if (age < HOUR_MS) return `${Math.floor(age / MINUTE_MS)} min ago`
+  return `${Math.floor(age / HOUR_MS)} h ago`
+}
+
+export const formatNoticeTime = (at: number, now: number) =>
+  `${formatNoticeAge(at, now)} · ${formatClockMinutes(at)}`
+
+export const hitsLabel = (count: number) =>
+  count === 1 ? "1 hit" : `${count} hits`
+
+const clockMinutes = (epochMs: number) =>
+  new Date(epochMs).toISOString().slice(11, 16)
+
+export const formatClockSpan = (from: number, to: number) =>
+  clockMinutes(from) === clockMinutes(to)
+    ? formatClockMinutes(to)
+    : `${clockMinutes(from)}–${formatClockMinutes(to)}`
