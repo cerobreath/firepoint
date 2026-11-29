@@ -190,9 +190,11 @@ describe("list-view with list-toolbar, detections-table, sensor-glyph and status
     const { router } = renderApp("/list")
     const rows = await bodyRows()
     expect(rows[0]).toHaveAttribute("aria-current", "true")
-    expect(
-      await screen.findByRole("complementary", { name: "Detection detail" })
-    ).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.getByRole("complementary", { name: "Detection detail" })
+      ).toBeInTheDocument()
+    )
 
     await userEvent.click(rows[2])
     await waitFor(() =>

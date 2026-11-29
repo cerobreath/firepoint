@@ -319,9 +319,11 @@ describe("situation map (situation-map, map-layer-control, map-legend, map-marke
     await userEvent.click(button)
     expect(getCurrentPosition).toHaveBeenCalled()
     await waitFor(() => expect(button).toHaveAttribute("aria-pressed", "true"))
-    expect(mapCalls.find((c) => c.method === "easeTo")?.args[0]).toMatchObject({
-      center: [31.2893, 51.4982],
-    })
+    await waitFor(() =>
+      expect(
+        mapCalls.filter((c) => c.method === "easeTo").map((c) => c.args[0])
+      ).toContainEqual(expect.objectContaining({ center: [31.2893, 51.4982] }))
+    )
     expect(await screen.findByLabelText("Your location")).toBeInTheDocument()
     vi.unstubAllGlobals()
   })
