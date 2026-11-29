@@ -127,3 +127,39 @@ def s3_evidence(hotspots: list[Hotspot], start: datetime | None = None, end: dat
             )
         )
     return out
+
+
+def s2_road_evidence(run_dir: Path, z_context: float = 4.0, cap: float = 0.5) -> list[Evidence]:
+    m = json.loads((run_dir / "s2_roads_manifest.json").read_text())
+    post_dates = m.get("post_dates", [])
+    observed = post_dates[0] if post_dates else m["event_utc"]
+    scene_ids = tuple(m.get("post_scenes", []))
+    out = []
+    for f in json.loads((run_dir / "road_change.geojson").read_text())["features"]:
+        p = f["properties"]
+        strength = 1.0 - math.exp(-max(p["peak_context_z"] - z_context, 0.0) / 2.0)
+        conf = round(min(cap, max(0.05, cap * strength * min(1.0, p["n_pixels"] / 4.0))), 3)
+        bright = p.get("brightness_change")
+        out.append(
+            Evidence(
+                kind=EvidenceKind.ROAD_SURFACE_CHANGE,
+                sensor=Sensor.S2,
+                observed_at=observed,
+                geometry=f["geometry"],
+                centroid=tuple(p["centroid"]),
+                position_uncertainty_m=float(p.get("position_uncertainty_m", 15)),
+                confidence=conf,
+                magnitude=float(p["peak_context_z"]),
+                magnitude_unit="z",
+                area_m2=float(p["area_m2"]),
+                scene_ids=scene_ids,
+                attrs={
+                    "scope": "road",
+                    "segment_id": p["segment_id"],
+                    "n_pixels": p["n_pixels"],
+                    "surface": None if bright is None else ("brighter" if bright > 0 else "darker"),
+                    "test": "RMS z of B02-B12 vs pre-event median/MAD, against all road pixels of the scene pair",
+                },
+            )
+        )
+    return out

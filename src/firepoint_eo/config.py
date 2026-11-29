@@ -41,6 +41,20 @@ class S3Config:
 
 
 @dataclass(frozen=True)
+class RoadsConfig:
+    enabled: bool = True
+    margin_m: float = 1500.0
+    gateway_min_m: float = 1000.0
+    max_routes: int = 4
+    site_ring_m: float = 300.0
+    max_sites: int = 8
+    s1_sampling: bool = True
+    s2_change: bool = True
+    s2_pre_days: int = 60
+    s2_post_days: int = 25
+
+
+@dataclass(frozen=True)
 class ValidationConfig:
     placebo_days: int = 0
     min_real_to_placebo: float = 2.0
@@ -59,6 +73,7 @@ class ScreenConfig:
     s1: S1Config = field(default_factory=S1Config)
     s2: S2Config = field(default_factory=S2Config)
     s3: S3Config = field(default_factory=S3Config)
+    roads: RoadsConfig = field(default_factory=RoadsConfig)
     validation: ValidationConfig = field(default_factory=ValidationConfig)
 
     def digest(self) -> str:
@@ -83,7 +98,7 @@ def bbox_from_center(lat: float, lon: float, radius_m: float) -> tuple[float, fl
 
 def load(path: Path) -> ScreenConfig:
     raw = tomllib.loads(Path(path).read_text())
-    allowed = {"name", "aoi", "event", "output", "sites", "s1", "s2", "s3", "validation"}
+    allowed = {"name", "aoi", "event", "output", "sites", "s1", "s2", "s3", "roads", "validation"}
     if set(raw) - allowed:
         raise ConfigError(f"unknown top-level keys: {sorted(set(raw) - allowed)}")
     aoi = raw.get("aoi") or {}
@@ -115,5 +130,6 @@ def load(path: Path) -> ScreenConfig:
         s1=_section(S1Config, raw.get("s1"), "s1"),
         s2=_section(S2Config, raw.get("s2"), "s2"),
         s3=_section(S3Config, raw.get("s3"), "s3"),
+        roads=_section(RoadsConfig, raw.get("roads"), "roads"),
         validation=_section(ValidationConfig, raw.get("validation"), "validation"),
     )

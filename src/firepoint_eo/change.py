@@ -32,6 +32,7 @@ class ChangeResult:
     not_water: np.ndarray
     reference_vv_db: np.ndarray
     stats: dict = field(default_factory=dict)
+    point_z: np.ndarray | None = None
 
 
 def to_db(linear: np.ndarray) -> np.ndarray:

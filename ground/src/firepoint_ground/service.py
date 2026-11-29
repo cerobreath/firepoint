@@ -123,6 +123,25 @@ async def _store_evidence(conn: asyncpg.Connection, ev: Evidence, ts: datetime, 
     return row is not None
 
 
+ROAD_CONTEXT_KEYS = ("access", "camera_task")
+
+_REFRESH_ROAD_CONTEXT = """
+UPDATE evidence
+SET payload = jsonb_set(payload, '{attrs}', (coalesce(payload->'attrs', '{}'::jsonb) - 'access' - 'camera_task') || $2::jsonb)
+WHERE evidence_id = $1 AND source LIKE 'screen:%'
+  AND ((payload->'attrs'->'access') IS DISTINCT FROM ($2::jsonb->'access')
+       OR (payload->'attrs'->'camera_task') IS DISTINCT FROM ($2::jsonb->'camera_task'))
+RETURNING evidence_id
+"""
+
+
+async def _refresh_road_context(conn: asyncpg.Connection, ev: Evidence) -> bool:
+    context = {k: ev.attrs[k] for k in ROAD_CONTEXT_KEYS if k in ev.attrs}
+    if not context:
+        return False
+    return await conn.fetchval(_REFRESH_ROAD_CONTEXT, ev.evidence_id, context) is not None
+
+
 def _event(ev: Evidence, source: str) -> tuple[str, str, dict]:
     return (bus.EVIDENCE_INGESTED, f"ev:{ev.evidence_id}", {"evidence_id": ev.evidence_id, "sensor": str(ev.sensor), "kind": str(ev.kind), "source": source})
 
@@ -209,6 +228,8 @@ async def import_screen(
     site_rows = _site_rows(sites) if sites else []
     async with pool.acquire() as conn, conn.transaction():
         new = [ev for ev, ts in seen.values() if await _store_evidence(conn, ev, ts, source, None, None)]
+        fresh = {ev.evidence_id for ev in new}
+        refreshed = [ev for ev, _ in seen.values() if ev.evidence_id not in fresh and await _refresh_road_context(conn, ev)]
         if site_rows:
             await conn.executemany(
                 """INSERT INTO sites(site_id, name, kind, weight, source, geom) VALUES ($1,$2,$3,$4,$5, ST_SetSRID(ST_MakePoint($6,$7),4326))
@@ -229,9 +250,12 @@ async def import_screen(
         await bus.enqueue_many(conn, [_event(ev, source) for ev in new])
         if not new and site_rows:
             await bus.enqueue(conn, bus.EVIDENCE_INGESTED, {"evidence_id": None, "source": source, "reason": "sites"})
-    new_ids = {ev.evidence_id for ev in new}
+        elif not new and refreshed:
+            await bus.enqueue(conn, bus.EVIDENCE_INGESTED, {"evidence_id": None, "source": source, "reason": "road_context"})
+    refreshed_ids = {ev.evidence_id for ev in refreshed}
     for ev, _ in seen.values():
-        EVIDENCE_IN.labels("screen", str(ev.sensor), "new" if ev.evidence_id in new_ids else "duplicate").inc()
+        outcome = "new" if ev.evidence_id in fresh else "refreshed" if ev.evidence_id in refreshed_ids else "duplicate"
+        EVIDENCE_IN.labels("screen", str(ev.sensor), outcome).inc()
     return ImportReply(run_name=run_name, digest=digest, artefact_prefix=prefix, evidence_total=len(seen), evidence_new=len(new), sites=len(site_rows))
 
 

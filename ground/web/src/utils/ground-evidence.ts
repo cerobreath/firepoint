@@ -7,6 +7,7 @@ const KIND_LABEL: Record<string, string> = {
   frp_hotspot: "Thermal hotspot (FRP)",
   thermal_anomaly: "Thermal ground",
   access_obstruction: "Access obstruction",
+  road_surface_change: "Road surface change",
 }
 
 export const kindLabel = (evidence: Pick<Evidence, "kind">) => {

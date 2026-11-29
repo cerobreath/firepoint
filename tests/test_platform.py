@@ -176,6 +176,31 @@ def test_frp_parsing_filters_bbox(tmp_path):
     assert 780 < hs[0].position_uncertainty_m < 830
 
 
+def test_frp_scan_fails_when_every_granule_fails_instead_of_reporting_no_fires(tmp_path, monkeypatch):
+    from firepoint_eo import frp
+
+    prods = [{"name": "S3A_SL_2_FRP____A", "s3": "/eodata/a"}, {"name": "S3B_SL_2_FRP____B", "s3": "/eodata/b"}]
+    monkeypatch.setattr(frp, "search_products", lambda *a, **k: prods)
+
+    def broken(*a, **k):
+        raise PermissionError("no CDSE S3 credentials")
+
+    monkeypatch.setattr(frp, "read_hotspots", broken)
+    with pytest.raises(RuntimeError, match="all 2 FRP granules failed"):
+        frp.hotspots((30.0, 50.0, 31.0, 51.0), None, None, DiskCache(tmp_path))
+
+    calls = iter([PermissionError("one bad granule"), []])
+
+    def one_bad(*a, **k):
+        r = next(calls)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(frp, "read_hotspots", one_bad)
+    assert frp.hotspots((30.0, 50.0, 31.0, 51.0), None, None, DiskCache(tmp_path)) == ([], prods)
+
+
 def test_thermal_confirmation_of_scars():
     tr = Affine(20, 0, 0, 0, -20, 0)
     scars = np.zeros((50, 50), bool)
@@ -195,6 +220,7 @@ def test_screen_degrades_when_a_sensor_fails(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(screen_mod, "hotspots", lambda *a, **k: ([], []))
     monkeypatch.setattr(screen_mod, "run_s1", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("CDSE down")))
+    monkeypatch.setattr(screen_mod, "fetch_roads", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Overpass down")))
 
     def fake_burn(bbox, event, out_dir, *a, **k):
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -211,6 +237,7 @@ def test_screen_degrades_when_a_sensor_fails(tmp_path, monkeypatch):
     manifest, code = screen_mod.screen(load(p))
     assert code == 3 and manifest["status"] == "degraded"
     assert manifest["stages"]["s1_change"]["status"] == "failed" and "CDSE down" in manifest["stages"]["s1_change"]["error"]
+    assert manifest["stages"]["roads"]["status"] == "failed" and "s2_roads" not in manifest["stages"]
     assert manifest["candidates"]["total"] == 1
     out = json.loads(Path(tmp_path / "out" / "candidates.geojson").read_text())
     assert out["features"][0]["properties"]["status"] == "pending_review"

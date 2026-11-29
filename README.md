@@ -4,11 +4,20 @@ Copernicus data tells a field operator **where to point the thermal camera first
 missions run at three scales, they are fused into one ranked inspection queue, and nothing is decided
 automatically: every candidate starts as `pending_review` (challenge requirement R5).
 
+The workflow is satellite first, camera second. The satellite stage screens the OpenStreetMap access routes of
+every designated delivery or emergency site for suspected obstructions, estimates which sites lose access and how
+long the detour is, and turns each suspect road segment into a **camera task**: a look-at point on the road, the
+road's axis, a 150 m corridor polygon and a checklist of what to look for. The ground station serves the tasks
+(`GET /api/v1/camera-tasks`, and per device `GET /api/v1/devices/{id}/camera-tasks`) and the dashboard shows them
+in the detection detail. The operator, not the satellite, grades passability after the camera has looked.
+
 | Mission | What it sees | Scale | When | Evidence kind |
 |---|---|---|---|---|
 | Sentinel-3 SLSTR FRP | active fires, fire radiative power (MW) | ~1 km | ~4 passes a day, **day and night** | `frp_hotspot` |
 | Sentinel-2 L2A SWIR | active fire pixels (NHI), burn scars (dNBR) | 20 m | every 2-5 days, daylight, cloud-free | `active_fire`, `burn_scar` |
 | Sentinel-1 GRD | structural change (PWTT on gamma0, 3 viewing geometries) | 10 m | every 6 days, **any weather, day/night** | `backscatter_change` |
+| Sentinel-1 GRD on roads | unsmoothed PWTT z on road pixels (debris, collapse onto the carriageway) | 10 m | same passes, no extra cost | `backscatter_change`, `attrs.scope = "road"` |
+| Sentinel-2 L2A on roads | road-surface spectral change, B02-B12 | 10 m | every 2-5 days, daylight, cloud-free | `road_surface_change` |
 
 ```mermaid
 flowchart LR
@@ -18,8 +27,20 @@ flowchart LR
   S1[S1 PWTT multi-track<br/>Process API] --> F
   P[Placebo control<br/>fake event date] -. down-weights S1 .-> F
   OSM[OSM + designated sites] --> F
+  R[OSM road network<br/>access routes per site] --> S2R[S2 road-surface change]
+  R --> S1R[S1 z sampled on roads]
+  S1 --> S1R
+  S2R --> A[Access stage<br/>suspect segments, detours]
+  S1R --> A
+  S1 --> A
+  S2 --> A
+  A --> F
+  A --> T[camera_tasks.geojson<br/>look-at, corridor, checklist]
   F --> Q[candidates.geojson<br/>ranked queue, pending_review]
-  Q --> D[Operator dashboard / Pi thermal node]
+  Q --> G[Ground station<br/>/api/v1/camera-tasks]
+  T --> G
+  G --> D[Operator dashboard]
+  G -. task list, edge integration pending .-> P[Pi thermal node]
 ```
 
 ## Install
@@ -66,6 +87,8 @@ name = "example-site"
 [s1]         method = "pwtt"  before_days = 90  max_before = 15  min_coverage = 0.95
 [s2]         pre_days = 60  post_days = 25  fire_days_after = 3
 [s3]         hours_before = 24  days_after = 7
+[roads]      enabled = true  margin_m = 1500  gateway_min_m = 1000  max_routes = 4  site_ring_m = 300  max_sites = 8
+             s1_sampling = true  s2_change = true  s2_pre_days = 60  s2_post_days = 25
 [validation] placebo_days = 30  min_real_to_placebo = 2.0  failed_weight = 0.5
 ```
 
@@ -77,6 +100,18 @@ name = "example-site"
 - `screen_manifest.json`: status per stage, errors, placebo verdict, config + digest, git commit/dirty flag,
   metrics (cache hits/misses, HTTP codes, estimated processing units, stage timings).
 - `s1/`, `s2/`, `s3_hotspots.geojson`, `s1_placebo/`: per-sensor artefacts (GeoTIFF, GeoJSON, quicklook PNG).
+  `s1/point_z.tif` is the unsmoothed per-pixel z that the road sampler reads.
+- `s2_roads/`: `road_change.geojson` (road-surface change components), `road_change_z.tif`, `s2_roads_manifest.json`
+  (scenes used, road-pixel cloud-free fractions, leave-last-out placebo).
+- `access/road_segments.geojson`: every corridor segment with `criticality`, `obstruction_likelihood`, `indication`
+  (`no_indication` / `possible_obstruction` / `likely_obstruction`), `fire_nearby` and the evidence that touches it.
+- `access/routes.geojson`: each site's approach routes, `baseline` and `avoiding_suspects`.
+- `access/camera_tasks.geojson`: the camera task list in inspection order (corridor polygons with properties).
+- `access/sites_access.json`: per site `status` (`no_indication`, `suspect_nearby`, `access_reduced`,
+  `detour_needed`, `no_alternative_found`, `off_network`), length of the cheapest baseline and alternative route,
+  and `detour_m`: the extra travel cost in road-class-weighted metres (never negative).
+- Candidates in `candidates.geojson` carry `camera_task` (a `road_check` for suspect road segments, otherwise a
+  `site_check` with look-at point and radius) and, on access routes, an `access` block. Schema version 1.1.
 
 ## Method and its known limits
 
@@ -95,6 +130,43 @@ name = "example-site"
   backtest (UNOSAT damage assessment points); see `sources.py`.
 - Sentinel-1 at 10-20 m cannot see damage inside buildings, single vehicles or poles. That is the job of
   the ground thermal camera, which is the reason this module exists.
+
+### Access routes and road obstructions
+
+- **Road network**: OSM ways tagged `highway` = motorway … track (and `_link`), without private access, parking aisles
+  or driveways, split into segments at junctions. Cached by query, so it replays offline.
+- **Access routes**: for each operator-designated site (else OSM health, emergency, shelter, water and energy sites
+  with weight ≥ 0.7) the network is searched from the nearest road node with Dijkstra, cost = length × road-class
+  factor (1.0 primary … 3.0 track). One gateway per compass octant is taken on the arterial network
+  (motorway/trunk/primary/secondary) at least `gateway_min_m` away, routes sharing more than 70 % of their length
+  with a shorter one are dropped, and up to `max_routes` remain. Segment criticality = Σ over sites of site weight ×
+  share of that site's routes using the segment; segments within `site_ring_m` of a site count at least half the
+  site weight.
+- **S2 road-surface change**: per road pixel and band (B02 B03 B04 B08 B11 B12),
+  z = (post − median_pre) / max(1.4826·MAD_pre, 0.01 + 0.05·median_pre); score = RMS of the six z. A pixel is flagged
+  when score ≥ 3 and its robust z against all road pixels of the same scene pair is ≥ 4, which cancels illumination
+  and atmosphere differences between dates. Pixels with pre-event NDVI > 0.45 (tree canopy over the street) and
+  pixels not clear in SCL (4, 5, 7) are skipped. Two or more connected flagged road pixels are one item.
+  Leave-last-out placebo: the newest pre-event scene scored against the older ones gives the false-alarm count
+  for this AOI and season; below `min_real_to_placebo` the items are down-weighted. Confidence is capped at 0.5.
+- **S1 on roads** (PWTT method only): the unsmoothed PWTT z (before the 50-150 m smoothing, which erases road-scale change) ≥ 3.3 on
+  ≥ 2 connected road pixels. Confidence is capped at 0.35. The S1 placebo run is sampled the same way and a road
+  ratio below `min_real_to_placebo` down-weights these items separately from the S1 zones.
+- **Obstruction likelihood** of a segment: noisy-OR across sensors (max within a sensor) of confidence × kind weight
+  (road-surface change and backscatter change 1.0, S2 active fire 0.6, burn scar 0.4), × 0.7 when the footprint
+  touches the carriageway buffer but not the centreline. Coarse S3 pixels only set `fire_nearby`.
+  ≥ 0.2 is a possible obstruction and becomes a camera task, ≥ 0.5 a likely one.
+- **Route impact** follows SURE-PATH (HeiGIT with the Logistics Cluster): suspect segments are removed and each
+  affected site's routes are searched again to the same class of gateway (arterial if the baseline reached one, so a
+  dead-end street never counts as an alternative), giving the detour or `no_alternative_found`.
+- **Ranking**: a candidate on an access route is boosted by 1 + min(criticality, 1) × obstruction likelihood (at most
+  2×, comparable to the site-proximity factor), and its
+  rationale names the road and the sites it serves.
+- **Limits**: no published method detects a single blocked road from Sentinel-1/2 at 10 m (S1 road damage at 87 %
+  overall accuracy needed 530 km of field data; S1 flood-exposed roads reached F1 0.36). The output is therefore
+  a screening indication, `status: unverified_satellite_indication`, never a passability grade. Narrow residential
+  streets are one 10 m pixel wide or less, trees and shadows hide them in optical data, and S2 needs a cloud-free
+  pass after the event. The thresholds are heuristic and uncalibrated until a labelled backtest exists.
 
 ## Validated cases (real data, 2026)
 
@@ -115,6 +187,6 @@ S3 FRP reads ~0.6 MB per overpass from S3 and uses no Sentinel Hub quota. The ma
 ## Development
 
 ```sh
-.venv/bin/pytest -q          # 23 tests, no network
+.venv/bin/pytest -q          # 52 tests, no network
 .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
 ```

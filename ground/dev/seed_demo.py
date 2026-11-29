@@ -9,7 +9,11 @@ import urllib.request
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
+from firepoint_eo.access import assess
 from firepoint_eo.contract import Evidence, EvidenceKind, Sensor
+from firepoint_eo.geo import reproject
+from firepoint_eo.roads import RoadParams, build_network, criticality, site_access
+from firepoint_eo.sites import Site
 
 RUN_NAME = "dev-synthetic-kyiv-oblast"
 API = os.environ.get("FP_SEED_API", "http://caddy:8080")
@@ -149,6 +153,78 @@ def s1_change(rng: random.Random, inc: Incident) -> list[Evidence]:
 
 PRODUCERS = {Sensor.S1: s1_change, Sensor.S2: s2_evidence, Sensor.S3: frp_hotspots}
 
+BENCH_LAT, BENCH_LON = 50.4510, 31.1226
+STREET_STEP_M = 150.0
+STREETS = 11
+ROAD_SITE = Site("Aid delivery point A (demo)", "aid_delivery", 31.1241, 50.4523, 1.0, "operator")
+ROAD_EVENT = datetime(2026, 11, 27, 9, 20, tzinfo=UTC)
+
+
+def street_grid() -> dict:
+    dlat = STREET_STEP_M / METRES_PER_DEGREE_LAT
+    dlon = STREET_STEP_M / (METRES_PER_DEGREE_LAT * math.cos(math.radians(BENCH_LAT)))
+    half = STREETS // 2
+
+    def node(i: int, j: int) -> dict:
+        return {"lat": round(BENCH_LAT + (i - half) * dlat, 7), "lon": round(BENCH_LON + (j - half) * dlon, 7)}
+
+    ways = []
+    for axis in ("row", "col"):
+        for k in range(STREETS):
+            cells = [(k, m) if axis == "row" else (m, k) for m in range(STREETS)]
+            outer = k in (0, STREETS - 1)
+            ways.append(
+                {
+                    "type": "way",
+                    "id": len(ways) + 1,
+                    "nodes": [i * STREETS + j + 1 for i, j in cells],
+                    "geometry": [node(i, j) for i, j in cells],
+                    "tags": {"highway": "primary" if outer else "residential", "name": f"{'Avenue' if outer else 'Street'} {axis[0].upper()}{k} (synthetic)"},
+                }
+            )
+    return {"elements": ways}
+
+
+def road_evidence() -> list[Evidence]:
+    net = build_network(street_grid(), 32636)
+    acc = site_access(net, ROAD_SITE, RoadParams(gateway_min_m=600.0))
+    route = acc.routes[0]
+    seg = net.segments[route.segments[len(route.segments) // 2]]
+    look = reproject(seg.line_utm.interpolate(0.4, normalized=True), 32636, 4326)
+    lon, lat = round(look.x, 6), round(look.y, 6)
+    s2_at, s1_at = ROAD_EVENT, ROAD_EVENT + timedelta(hours=7)
+    items = [
+        Evidence(
+            kind=EvidenceKind.ROAD_SURFACE_CHANGE,
+            sensor=Sensor.S2,
+            observed_at=iso(s2_at),
+            geometry=square(lat, lon, 12),
+            centroid=(lon, lat),
+            position_uncertainty_m=15,
+            confidence=0.42,
+            magnitude=7.4,
+            magnitude_unit="z",
+            area_m2=500.0,
+            scene_ids=(f"S2B_MSIL2A_{s2_at:%Y%m%dT%H%M}",),
+            attrs={"scope": "road", "segment_id": seg.segment_id, "surface": "brighter", "n_pixels": 5},
+        ),
+        Evidence(
+            kind=EvidenceKind.BACKSCATTER_CHANGE,
+            sensor=Sensor.S1,
+            observed_at=iso(s1_at),
+            geometry=square(lat, lon, 10),
+            centroid=(lon, lat),
+            position_uncertainty_m=20,
+            confidence=0.3,
+            magnitude=5.1,
+            magnitude_unit="z",
+            area_m2=400.0,
+            scene_ids=(f"S1A_IW_GRDH_{s1_at:%Y%m%dT%H%M}_DSC_36",),
+            attrs={"scope": "road", "segment_id": seg.segment_id, "method": "pwtt", "track": "DSC_36"},
+        ),
+    ]
+    return assess(items, net, [acc], criticality([acc])).evidence
+
 
 def build_run() -> tuple[dict, dict]:
     rng = random.Random(20261128)
@@ -163,11 +239,21 @@ def build_run() -> tuple[dict, dict]:
                 "properties": {"rank": rank, "name": inc.name, "evidence": [ev.to_dict() for ev in evidence]},
             }
         )
+    road = road_evidence()
+    features.append(
+        {
+            "type": "Feature",
+            "id": "dev-road",
+            "geometry": {"type": "Point", "coordinates": list(road[0].centroid)},
+            "properties": {"rank": len(features) + 1, "name": "Road obstruction suspect (synthetic)", "evidence": [ev.to_dict() for ev in road]},
+        }
+    )
+    site_rows = [*SITES, (ROAD_SITE.name, ROAD_SITE.kind, ROAD_SITE.weight, ROAD_SITE.lon, ROAD_SITE.lat)]
     sites = {
         "type": "FeatureCollection",
         "features": [
             {"type": "Feature", "geometry": {"type": "Point", "coordinates": [lon, lat]}, "properties": {"name": name, "kind": kind, "weight": weight}}
-            for name, kind, weight, lon, lat in SITES
+            for name, kind, weight, lon, lat in site_rows
         ],
     }
     return {"type": "FeatureCollection", "features": features}, sites

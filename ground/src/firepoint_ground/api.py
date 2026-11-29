@@ -21,7 +21,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import Scope
 
-from . import __version__, audit, bus, feeds, heartbeat, live, service
+from . import __version__, audit, bus, feeds, heartbeat, live, service, tasks
 from .auth import DeviceAuth, OperatorAuth, Principal, bearer
 from .auth_routes import NO_STORE, build_auth_router
 from .db import create_pool
@@ -52,6 +52,7 @@ SSE_DROPPED = Counter("fp_sse_dropped_clients_total", "SSE clients dropped for b
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 DEVICE_ID = PathParam(min_length=1, max_length=128)
+CAMERA_TASK_WINDOW = 500
 SESSION_PURGE_INTERVAL_S = 600.0
 
 
@@ -348,6 +349,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
 
 
+    async def _camera_tasks(request: Request, limit: int) -> dict:
+        st = request.app.state
+        fc = await service.list_candidates(st.pool, st.store, "pending_review", None, CAMERA_TASK_WINDOW)
+        return {"generated_at": datetime.now(UTC).isoformat(), "tasks": tasks.camera_tasks(fc["features"], limit)}
+
     @app.get("/api/v1/candidates")
     async def candidates(
         request: Request,
@@ -357,6 +363,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _: Principal = Depends(reader),
     ):
         return await service.list_candidates(request.app.state.pool, request.app.state.store, status_, _parse_bbox(bbox), limit)
+
+    @app.get("/api/v1/camera-tasks")
+    async def operator_camera_tasks(request: Request, limit: int = Query(20, ge=1, le=200), _: Principal = Depends(reader)):
+        return await _camera_tasks(request, limit)
+
+    @app.get("/api/v1/devices/{device_id}/camera-tasks")
+    async def device_camera_tasks(request: Request, device_id: str = DEVICE_ID, limit: int = Query(20, ge=1, le=200)):
+        async with request.app.state.pool.acquire() as conn:
+            await request.app.state.device_auth.verify(conn, device_id, bearer(request))
+        return await _camera_tasks(request, limit)
 
     @app.get("/api/v1/candidates/{key}")
     async def candidate(key: uuid.UUID, request: Request, _: Principal = Depends(reader)):

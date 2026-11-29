@@ -19,6 +19,7 @@ import { usePassability } from "../hooks/use-passability"
 import { isReopenedBySystem } from "../utils/review-status"
 
 import { AccessSection } from "./access-section"
+import { CameraTaskSection } from "./camera-task-section"
 import { ConflictAlert } from "./conflict-alert"
 import { DecisionFooter, ReadOnlyFooter } from "./decision-footer"
 import { DetailHeader } from "./detail-header"
@@ -184,6 +185,7 @@ function CandidateView({
           initiallyHidden={merged}
           onCropExpired={refreshCrop}
         />
+        <CameraTaskSection candidate={candidate} now={now} />
         <AccessSection
           candidate={candidate}
           assessment={assessment}

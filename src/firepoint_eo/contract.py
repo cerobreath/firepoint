@@ -4,7 +4,7 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 _NS = uuid.UUID("6f1b8f0e-6c3e-4d38-9a0b-5f0c2f9e7a11")
 
 
@@ -20,6 +20,7 @@ class EvidenceKind(StrEnum):
     BURN_SCAR = "burn_scar"
     ACTIVE_FIRE = "active_fire"
     FRP_HOTSPOT = "frp_hotspot"
+    ROAD_SURFACE_CHANGE = "road_surface_change"
     THERMAL_ANOMALY = "thermal_anomaly"
 
 
@@ -103,6 +104,8 @@ class InspectionCandidate:
     nearest_site: dict | None = None
     status: ReviewStatus = ReviewStatus.PENDING
     rationale: list[str] = field(default_factory=list)
+    access: dict | None = None
+    camera_task: dict | None = None
 
     def to_feature(self) -> dict:
         props = {
@@ -121,4 +124,8 @@ class InspectionCandidate:
             "rationale": self.rationale,
             "evidence": [e.to_dict() for e in self.evidence],
         }
+        if self.access:
+            props["access"] = self.access
+        if self.camera_task:
+            props["camera_task"] = self.camera_task
         return {"type": "Feature", "id": self.candidate_id, "geometry": self.geometry, "properties": props}

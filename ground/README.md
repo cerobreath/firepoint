@@ -107,8 +107,10 @@ Auth: **device** = per-device bearer token (`firepoint-ground device add`); **re
 | `GET /api/v1/devices/{id}/live.mjpg` | reader | `multipart/x-mixed-replace` live stream; registers a watcher while open |
 | `GET /api/v1/devices/{id}/frame` | reader | latest live still as `image/jpeg`, 404 if none |
 | `GET /api/v1/devices/{id}/stream-status` | reader | `{device_id, watchers, requested_fps, last_frame_at, last_frame_seq, frames_per_s_recent}` |
-| `POST /api/v1/screens:import` | writer | `firepoint-eo screen` run |
+| `POST /api/v1/screens:import` | writer | `firepoint-eo screen` run; evidence already stored keeps its row, but a re-import that carries new road context (`attrs.access`, `attrs.camera_task`) replaces those two keys and triggers a re-fusion |
 | `GET /api/v1/candidates`, `/api/v1/candidates/{key}` | reader | inspection queue, one candidate with evidence and its review history |
+| `GET /api/v1/camera-tasks` | reader | satellite-first camera tasks for pending candidates in rank order, `?limit=1..200` → `{generated_at, tasks}`. A suspect road segment from `firepoint-eo` gives a `road_check` (`look_at`, `road_bearing_deg`, `corridor` polygon, `check_for`, `sites`, `obstruction_likelihood`); other satellite candidates give a `site_check` (`look_at`, `radius_m`). Each task reports `camera_evidence` and `camera_last_observed`; candidates with only thermal evidence get none |
+| `GET /api/v1/devices/{id}/camera-tasks` | device | the same task list for a node, authenticated with its device token |
 | `POST /api/v1/candidates/{key}/review` | writer | status change with `expected_revision` (409 on a stale revision) |
 | `POST /api/v1/candidates/{key}/passability` | writer | `{passability: "passable" \| "passable_with_difficulties" \| "not_passable" \| null, note, expected_revision}` → `{candidate_key, passability, revision, passability_changed_at}`; 409 on a stale revision, 422 when the candidate has no `access_obstruction` evidence; `null` clears the assessment (undo) |
 | `GET /api/v1/sites` | reader | designated and OSM sites as a GeoJSON FeatureCollection (`site_id`, `name`, `kind`, `weight`, `source`) |

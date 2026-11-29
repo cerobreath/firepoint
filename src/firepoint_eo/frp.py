@@ -140,6 +140,7 @@ def hotspots(bbox, start: datetime, end: datetime, cache: DiskCache, offline: bo
     products = search_products(bbox, start, end, cache, offline)
     log.info("FRP: %d overpasses in window", len(products))
     out = []
+    failures: list[str] = []
     for p in products:
         try:
             out += read_hotspots(p, bbox, cache, offline)
@@ -147,4 +148,7 @@ def hotspots(bbox, start: datetime, end: datetime, cache: DiskCache, offline: bo
             raise
         except Exception as exc:
             log.warning("FRP product %s failed: %s", p["name"], exc)
+            failures.append(f"{type(exc).__name__}: {exc}")
+    if products and len(failures) == len(products):
+        raise RuntimeError(f"all {len(products)} FRP granules failed to load, so 'no hotspots' would be unfounded; first error: {failures[0][:300]}")
     return sorted(out, key=lambda h: h.time), products
