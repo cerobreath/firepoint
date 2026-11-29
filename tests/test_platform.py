@@ -176,6 +176,31 @@ def test_frp_parsing_filters_bbox(tmp_path):
     assert 780 < hs[0].position_uncertainty_m < 830
 
 
+def test_frp_scan_fails_when_every_granule_fails_instead_of_reporting_no_fires(tmp_path, monkeypatch):
+    from firepoint_eo import frp
+
+    prods = [{"name": "S3A_SL_2_FRP____A", "s3": "/eodata/a"}, {"name": "S3B_SL_2_FRP____B", "s3": "/eodata/b"}]
+    monkeypatch.setattr(frp, "search_products", lambda *a, **k: prods)
+
+    def broken(*a, **k):
+        raise PermissionError("no CDSE S3 credentials")
+
+    monkeypatch.setattr(frp, "read_hotspots", broken)
+    with pytest.raises(RuntimeError, match="all 2 FRP granules failed"):
+        frp.hotspots((30.0, 50.0, 31.0, 51.0), None, None, DiskCache(tmp_path))
+
+    calls = iter([PermissionError("one bad granule"), []])
+
+    def one_bad(*a, **k):
+        r = next(calls)
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(frp, "read_hotspots", one_bad)
+    assert frp.hotspots((30.0, 50.0, 31.0, 51.0), None, None, DiskCache(tmp_path)) == ([], prods)
+
+
 def test_thermal_confirmation_of_scars():
     tr = Affine(20, 0, 0, 0, -20, 0)
     scars = np.zeros((50, 50), bool)
