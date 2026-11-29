@@ -21,15 +21,14 @@ Recordings stay outside Git (people indoors). Labels, sheets and scores go to th
 Needs Python >= 3.12 with numpy and opencv (the edge desktop venv works).
 
 ```sh
-cd firepoint/eval
-PY=../edge/.venv/bin/python
-D=../../data/firepoint/thermal
+PY=firepoint/edge/.venv/bin/python
+D=data/firepoint/thermal
 
-PYTHONPATH=src $PY -m firepoint_eval.labeller $D/pan-run-*.mkv $D/shake-run-*.mkv $D/window-run-*.mkv \
+PYTHONPATH=firepoint/eval/src $PY -m firepoint_eval.labeller $D/pan-run-*.mkv $D/shake-run-*.mkv $D/window-run-*.mkv \
   $D/static-street-20261128T232547Z.mkv $D/continuous/cont-*.mkv --jobs 6
 
-PYTHONPATH=src $PY -m firepoint_eval.scorer /path/to/repo-or-worktree --jobs 3
-PYTHONPATH=src $PY -m pytest -q
+PYTHONPATH=firepoint/eval/src $PY -m firepoint_eval.scorer /path/to/repo-or-worktree --jobs 3
+PYTHONPATH=firepoint/eval/src $PY -m pytest -q firepoint/eval/tests
 ```
 
 The labeller takes ~0.3 s per sampled frame (about 25 min for a 10-minute clip; clips run in

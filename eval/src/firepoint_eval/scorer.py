@@ -52,7 +52,7 @@ def git_revision(tree: Path) -> str | None:
     try:
         rev = subprocess.run(["git", "-C", str(tree), "rev-parse", "--short", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
         dirty = subprocess.run(
-            ["git", "-C", str(tree), "status", "--porcelain", "--", "firepoint/edge", "firepoint/src"], capture_output=True, text=True
+            ["git", "-C", str(tree), "status", "--porcelain", "--", *(str(d.parent) for d in source_dirs(tree))], capture_output=True, text=True
         ).stdout.strip()
     except (OSError, subprocess.CalledProcessError):
         return None
@@ -60,13 +60,18 @@ def git_revision(tree: Path) -> str | None:
 
 
 SOURCE_DIRS = (Path("firepoint/src"), Path("firepoint/edge/src"))
+STANDALONE_SOURCE_DIRS = (Path("src"), Path("edge/src"))
+
+
+def source_dirs(tree: Path) -> tuple[Path, Path]:
+    return SOURCE_DIRS if (tree / SOURCE_DIRS[0]).is_dir() else STANDALONE_SOURCE_DIRS
 
 
 def snapshot(tree: Path, work_root: Path) -> tuple[Path, str | None]:
     rev = git_revision(tree)
     frozen = work_root / "tree"
-    for rel in SOURCE_DIRS:
-        shutil.copytree(tree / rel, frozen / rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for rel, frozen_rel in zip(source_dirs(tree), SOURCE_DIRS, strict=True):
+        shutil.copytree(tree / rel, frozen / frozen_rel, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     (work_root / "revision.json").write_text(json.dumps({"tree": str(tree), "revision": rev, "frozen": str(frozen)}))
     return frozen, rev
 
@@ -257,7 +262,7 @@ def markdown(r: dict) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="firepoint-eval-score", description="replay clips through an edge source tree and score it against reference labels")
-    ap.add_argument("tree", type=Path, help="repository root holding firepoint/src and firepoint/edge/src")
+    ap.add_argument("tree", type=Path, help="repository root holding firepoint/src and firepoint/edge/src, or src and edge/src")
     ap.add_argument("--labels", type=Path, nargs="*", help="label files (default: every *.labels.json in --labels-dir)")
     ap.add_argument("--labels-dir", type=Path, default=DEFAULT_LABELS)
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
