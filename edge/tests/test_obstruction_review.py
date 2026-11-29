@@ -279,8 +279,10 @@ def test_max_latch_age_rechecks_low_contrast_region():
 
 
 def test_no_corridor_node_matches_main(tmp_path):
-    root = Path(__file__).resolve().parents[3]
-    source = subprocess.run(["git", "show", "main:firepoint/edge/src/firepoint_edge/node.py"], cwd=root, capture_output=True, text=True, check=True).stdout
+    here = Path(__file__).resolve().parent
+    root = Path(subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=here, capture_output=True, text=True, check=True).stdout.strip())
+    node_path = (here.parent / "src" / "firepoint_edge" / "node.py").relative_to(root).as_posix()
+    source = subprocess.run(["git", "show", f"main:{node_path}"], cwd=root, capture_output=True, text=True, check=True).stdout
     spec = importlib.util.spec_from_loader("firepoint_edge._main_node", loader=None)
     module = importlib.util.module_from_spec(spec)
     import sys

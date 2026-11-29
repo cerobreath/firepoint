@@ -101,7 +101,8 @@ def main():
     logging.disable(logging.WARNING)
     with TemporaryDirectory(prefix="revision-") as source:
         if args.revision:
-            prefix = "firepoint/edge/src/"
+            top = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], text=True).strip())
+            prefix = (Path(__file__).resolve().parents[1] / "src").relative_to(top).as_posix() + "/"
             names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", args.revision, prefix], text=True).splitlines()
             for name in names:
                 if name.endswith(".py"):
