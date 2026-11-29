@@ -4,7 +4,7 @@ set -euo pipefail
 SNAP="${1:?usage: restore.sh <snapshot dir or .tar.gz>}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 GROUND="$(cd "$HERE/../.." && pwd)"
-ROOT="$(cd "$GROUND/../.." && pwd)"
+ROOT="$(cd "$GROUND/.." && pwd)"
 DC=(docker compose --project-directory "$GROUND" -f "$GROUND/compose.yaml")
 
 if [[ "$SNAP" == *.tar.gz ]]; then
@@ -65,5 +65,5 @@ done. Devices were restored WITHOUT their token hashes (revoked). Re-issue one p
   docker compose run --rm -T worker device add fp-edge-01 --label "Pi 5 bench rig"
 and put the printed token into /etc/firepoint-edge/secrets.env on the Pi (FIREPOINT_EDGE_TOKEN=...),
 then set `server` in /etc/firepoint-edge/edge.toml to this machine's LAN IP and `sudo systemctl restart firepoint-edge`.
-Offline EO replay (no downloads):  cd firepoint && .venv/bin/firepoint-eo --offline screen configs/cases/<case>.toml
+Offline EO replay (no downloads, from the repository root):  .venv/bin/firepoint-eo --offline screen configs/cases/<case>.toml
 TXT

@@ -3,7 +3,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 GROUND="$(cd "$HERE/../.." && pwd)"
-ROOT="$(cd "$GROUND/../.." && pwd)"
+ROOT="$(cd "$GROUND/.." && pwd)"
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 OUT_BASE="${1:-$ROOT/data/firepoint/handoff}"
 OUT="$OUT_BASE/firepoint-ground-$STAMP"

@@ -4,7 +4,7 @@ set -eu
 ASSETS_COMMIT="${ASSETS_COMMIT:-028c18f713baecad011301ff7a69acc39bcc2ae7}"
 ICONS_LICENSE_URL="https://raw.githubusercontent.com/tangrams/icons/master/LICENSE.md"
 ground_dir="$(cd "$(dirname "$0")/../.." && pwd)"
-basemap_dir="${FP_BASEMAP_DIR:-$ground_dir/../../data/firepoint/basemap}"
+basemap_dir="${FP_BASEMAP_DIR:-$ground_dir/../data/firepoint/basemap}"
 target="$basemap_dir/assets"
 archive_root="basemaps-assets-$ASSETS_COMMIT"
 
