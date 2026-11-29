@@ -138,18 +138,26 @@ and after, then independently reviewed, then deployed. Acceptance criteria (deci
 | C5 | new or growing heat alerts; people and vehicles are a separate low-priority class | Töreyin et al. 2007 |
 | C6 | ≤ 20 ms per frame on the Pi 5 | team decision |
 
-Measured so far:
+Measured with the evaluation harness (`eval/`): 9 automatically labelled recordings (60.6 min of static camera, 423 s
+of labelled camera motion, 30 reference vehicle or person passes). "Before" is the detector that ran on the Pi until
+29.11 04:40 Kyiv, "after" is the version deployed then.
 
-| Measurement | Before | After | Where measured |
+| Criterion | Before | After | Target |
 |---|---|---|---|
-| Static street, live alert rate | ~5-6 alerts/min | not yet measured live | Pi, main code, 28.11 night |
-| Hand-held pan clip (474 s), total alerts | 39 | 12 (0 inside the hand-labelled handling windows) | replay on x86, branch `feat/edge-access-obstruction` |
-| Continuous shake clip (64 s) | 40 | 0 | same |
-| Window turn clip (157 s) | 3 | 0 | same |
-| Frame time | 20-27 ms p95 (live Pi) | not yet measured on the Pi | — |
+| C1 alerts on static scenes, per 10 min | 22.3 | 10.2 | ≤ 2 |
+| C2 alerts during labelled camera motion | 68 | 18 | 0 |
+| C2 significant motion bursts recognised | 20 / 59 | 30 / 59 | all |
+| C3 alerts in quiet segments (no reference mover) | 63 | 34 | 0 |
+| Vehicle and person passes detected (recall) | 13 / 30 | 13 / 30 | informative |
+| C6 frame time on the Pi 5 (live) | 16 ms p50, 21 ms p95 | 16 ms p50, 21 ms p95 | ≤ 20 ms p95 |
 
-The 12 remaining pan alerts are not yet labelled true or false. C4 and C5 have no real test event yet. These are
-three clips from one scene, not a benchmark; we report event counts, not pixel F-scores.
+The deployed version is better on every measured criterion and lost no real event, but C1-C3 targets are not met yet:
+the alarm manager (`edge/src/firepoint_edge/alarms.py`: persistence, dedupe, shelving, a 2-per-10-min operator budget;
+simulated 65 → 2 alarms per 10 min on a road) is built and tested but not yet wired into the node. C4 and C5 have no
+real test event in the recordings. An independent pre-deploy check of 131 injected hot sources on real backgrounds
+found one case the previous version caught and this one misses: a fire that ignites within ~1.5 s after the camera
+settles on a new view (a re-aim, not a bump); fixed mounting avoids it. Labels are automatic reference labels, not
+human ground truth; we report event counts, not pixel F-scores.
 
 **Satellite screening.** Each run writes a manifest (stage status, scene ids, cache hits, processing units, git
 commit). The placebo control reruns S1 and both road layers with the event date moved 30 days back; a layer whose
