@@ -60,6 +60,30 @@ export const evidenceSchema = z.object({
 })
 export type Evidence = z.infer<typeof evidenceSchema>
 
+export const roadIndicationSchema = z.enum([
+  "no_indication",
+  "possible_obstruction",
+  "likely_obstruction",
+])
+export type RoadIndication = z.infer<typeof roadIndicationSchema>
+
+export const roadCameraTaskSchema = z.object({
+  task_id: z.string(),
+  kind: z.literal("road_check"),
+  road: z.string(),
+  look_at: z.tuple([z.number(), z.number()]),
+  road_bearing_deg: z.number(),
+  corridor_length_m: z.number(),
+  obstruction_likelihood: z.number(),
+  indication: roadIndicationSchema,
+  sites: z.array(z.string()),
+  check_for: z.array(z.string()),
+  sensors: z.array(z.string()),
+  fire_nearby: z.boolean(),
+  priority: z.number(),
+})
+export type RoadCameraTask = z.infer<typeof roadCameraTaskSchema>
+
 export const monteCarloSchema = z.object({
   draws: z.number(),
   survival: z.number(),
