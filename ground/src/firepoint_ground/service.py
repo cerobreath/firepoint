@@ -16,7 +16,7 @@ from firepoint_eo.contract import SCHEMA_VERSION, Evidence, Sensor, stable_id
 from . import audit, bus
 from .evidence import ACCESS_OBSTRUCTION, parse_evidence
 from .heartbeat import liveness
-from .schemas import BatchReply, ImportReply, PassabilityOut, ReviewOut
+from .schemas import BatchReply, ImportReply, Passability, PassabilityOut, ReviewOut, Status
 from .storage import ObjectStore
 
 log = logging.getLogger(__name__)
@@ -317,7 +317,8 @@ def _feature(r: asyncpg.Record, evidence: list[dict]) -> dict:
 
 
 async def list_candidates(pool: asyncpg.Pool, store: ObjectStore, status: str | None, bbox: tuple[float, float, float, float] | None, limit: int) -> dict:
-    where, args = ["active"], []
+    where = ["active"]
+    args: list[str | float | int] = []
     if status:
         args.append(status)
         where.append(f"status = ${len(args)}")
@@ -365,7 +366,7 @@ async def _lock_for_review(conn: asyncpg.Connection, key: str, expected_revision
     return cur
 
 
-async def review(pool: asyncpg.Pool, key: str, new_status: str, note: str | None, expected_revision: int, actor: str) -> ReviewOut:
+async def review(pool: asyncpg.Pool, key: str, new_status: Status, note: str | None, expected_revision: int, actor: str) -> ReviewOut:
     async with pool.acquire() as conn, conn.transaction():
         cur = await _lock_for_review(conn, key, expected_revision)
         r = await conn.fetchrow(
@@ -395,7 +396,9 @@ async def _has_access_obstruction(conn: asyncpg.Connection, key: str) -> bool:
     )
 
 
-async def set_passability(pool: asyncpg.Pool, key: str, passability: str | None, note: str | None, expected_revision: int, actor: str) -> PassabilityOut:
+async def set_passability(
+    pool: asyncpg.Pool, key: str, passability: Passability | None, note: str | None, expected_revision: int, actor: str
+) -> PassabilityOut:
     async with pool.acquire() as conn, conn.transaction():
         cur = await _lock_for_review(conn, key, expected_revision)
         if not await _has_access_obstruction(conn, key):

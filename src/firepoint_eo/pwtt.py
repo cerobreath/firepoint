@@ -103,7 +103,10 @@ def pwtt(tracks: list[TrackStack], p: PwttParams = PwttParams()) -> dict:
         a, da = welch_t(_log_lee(tr.pre_vv, p), _log_lee(tr.post_vv, p))
         b, db = welch_t(_log_lee(tr.pre_vh, p), _log_lee(tr.post_vh, p))
         a, b = t_to_z(a, da), t_to_z(b, db)
-        t_vv.append(a), df_vv.append(da), t_vh.append(b), df_vh.append(db)
+        t_vv.append(a)
+        df_vv.append(da)
+        t_vh.append(b)
+        df_vh.append(db)
         per_track[tr.track] = {"n_pre": int(tr.pre_vv.shape[0]), "n_post": int(tr.post_vv.shape[0]), "z_median": float(np.nanmedian(np.fmax(a, b)))}
         track_z[tr.track] = np.fmax(a, b)
     z = np.fmax(stouffer(t_vv, df_vv), stouffer(t_vh, df_vh))

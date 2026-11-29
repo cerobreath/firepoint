@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import cast
 
 import cv2
 import numpy as np
+from numpy.typing import NDArray
 
 from .stability import estimate_motion
 
@@ -137,7 +139,7 @@ class ThermalDetector:
             motion = estimate_motion(self._prev, cur, sc, self.p.cam_shift_px, self.p.cam_tile_support, self._fg)
             cam_shift = motion.displacement
             if motion.transform is not None:
-                cam_dxdy = tuple(float(v) for v in motion.transform[:, 2])
+                cam_dxdy = float(motion.transform[0, 2]), float(motion.transform[1, 2])
                 matrix = motion.transform.copy()
                 matrix[:, 2] *= sc
                 if self._baseline is not None:
@@ -166,6 +168,7 @@ class ThermalDetector:
 
         if self._mu is None:
             self._mu, self._var = comp.copy(), np.full_like(comp, mad * mad)
+        assert self._var is not None
         z_bg = (comp - self._mu) / np.sqrt(self._var + 1e-3)
         moving = (z_bg > self.p.z_motion) & (z_scene > 1.0) if self._n >= self.p.bg_warmup else np.zeros_like(static)
 
@@ -205,8 +208,9 @@ class ThermalDetector:
         if keep.size == 0:
             return []
         inside = lab > 0
-        ids = lab[inside]
+        ids = cast(NDArray[np.int32], lab)[inside]
         z = z_scene[inside]
+        assert self._baseline is not None
         base = self._baseline[inside]
         area = np.maximum(st[:, cv2.CC_STAT_AREA], 1).astype(np.float64)
         peak = np.full(n, -np.inf)

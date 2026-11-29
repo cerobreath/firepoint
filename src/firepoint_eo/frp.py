@@ -68,7 +68,8 @@ def search_products(bbox: tuple[float, float, float, float], start: datetime, en
         raise OfflineCacheMiss("FRP catalogue search not cached")
     session, out, skip = build_session(), [], 0
     while True:
-        r = session.get(ODATA_URL, params={"$filter": flt, "$top": 200, "$skip": skip, "$orderby": "ContentDate/Start"}, timeout=60)
+        params: dict[str, str | int] = {"$filter": flt, "$top": 200, "$skip": skip, "$orderby": "ContentDate/Start"}
+        r = session.get(ODATA_URL, params=params, timeout=60)
         if r.status_code != 200:
             raise CdseError(f"OData search HTTP {r.status_code}: {r.text[:300]}")
         page = r.json().get("value", [])

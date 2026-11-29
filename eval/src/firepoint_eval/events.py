@@ -114,6 +114,7 @@ class Background:
     def at(self, t: float) -> tuple[np.ndarray, np.ndarray]:
         if self.centre is None or abs(t - self.centre) >= self.p.bg_refresh_s / 2:
             self._build(t)
+        assert self.median is not None and self.sigma is not None
         return self.median, self.sigma
 
     def _build(self, t: float) -> None:
@@ -141,7 +142,7 @@ def detect(frame_ref: np.ndarray, mask: np.ndarray, median: np.ndarray, sigma: n
     fg = cv2.morphologyEx(fg.astype(np.uint8), cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     fg = cv2.morphologyEx(fg, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8))
     n, lab, stats, _ = cv2.connectedComponentsWithStats(fg, connectivity=8)
-    boxes = [tuple(int(v) for v in stats[k][:4]) for k in range(1, n)]
+    boxes = [(int(stats[k][0]), int(stats[k][1]), int(stats[k][2]), int(stats[k][3])) for k in range(1, n)]
     out = []
     limit = p.max_area_frac * fg.size
     for members in merge_nearby(boxes, p.merge_gap_px):

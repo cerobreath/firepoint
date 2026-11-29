@@ -211,7 +211,7 @@ class Tracker:
         tr.age += 1
         tr.misses = 0
         tr.labels[b.label] = tr.labels.get(b.label, 0) + 1
-        tr.label = max(tr.labels, key=tr.labels.get)
+        tr.label = max(tr.labels, key=lambda label: tr.labels[label])
         tr.hist.append(Observation(t, b.mean_z, *centre(b.bbox), b.peak_z, b.w * b.h))
         if b.peak_z > tr.peak_z:
             tr.peak_z, tr.peak_bbox, tr.peak_t = b.peak_z, b.bbox, t

@@ -22,7 +22,7 @@ def _bbox(s: str) -> tuple[float, float, float, float]:
     parts = [float(x) for x in s.split(",")]
     if len(parts) != 4:
         raise argparse.ArgumentTypeError("bbox = min_lon,min_lat,max_lon,max_lat")
-    return tuple(parts)  # type: ignore[return-value]
+    return parts[0], parts[1], parts[2], parts[3]
 
 
 def _date(s: str) -> datetime:

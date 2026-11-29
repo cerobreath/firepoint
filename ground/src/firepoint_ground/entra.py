@@ -10,7 +10,7 @@ import time
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
@@ -38,7 +38,7 @@ FAILED_REFRESH_BACKOFF_S = 30.0
 
 
 class SignInError(Exception):
-    code = "server_error"
+    code: Literal["server_error", "not_assigned", "state_mismatch"] = "server_error"
 
 
 class ProviderUnavailableError(SignInError):
@@ -253,7 +253,12 @@ class EntraClient:
                 continue
             if not isinstance(value, str) or not value.startswith("https://"):
                 raise ProviderUnavailableError(f"discovery {key} is not an https URL")
-        return ProviderMetadata(issuer=self._expected_issuer, **endpoints)
+        authorization, token, jwks, sign_out = (endpoints[k] for k in ("authorization_endpoint", "token_endpoint", "jwks_uri", "end_session_endpoint"))
+        assert isinstance(authorization, str) and isinstance(token, str) and isinstance(jwks, str)
+        assert sign_out is None or isinstance(sign_out, str)
+        return ProviderMetadata(
+            issuer=self._expected_issuer, authorization_endpoint=authorization, token_endpoint=token, jwks_uri=jwks, end_session_endpoint=sign_out
+        )
 
     async def _load_jwks(self) -> dict[str, SigningKey]:
         metadata = await self._metadata.get()
@@ -395,6 +400,7 @@ def _token_error_summary(status_code: int, body: bytes) -> str:
     if not isinstance(doc, dict):
         return f"HTTP {status_code}"
     error = doc.get("error") if isinstance(doc.get("error"), str) else "unknown"
-    codes = doc.get("error_codes") if isinstance(doc.get("error_codes"), list) else []
+    raw_codes = doc.get("error_codes")
+    codes = raw_codes if isinstance(raw_codes, list) else []
     aadsts = ",".join(f"AADSTS{c}" for c in codes[:3] if isinstance(c, int))
     return f"HTTP {status_code} {error} {aadsts}".strip()

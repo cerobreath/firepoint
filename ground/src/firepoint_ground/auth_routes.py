@@ -104,7 +104,11 @@ def build_auth_router(settings: Settings) -> APIRouter:
         flow = request.cookies.get(cookies.login)
         state_ok = bool(flow and state and len(state) <= STATE_MAX_LEN)
         try:
-            pending = await store.take_pending(digest(flow), digest(state)) if state_ok else None
+            if state_ok:
+                assert flow is not None and state is not None
+                pending = await store.take_pending(digest(flow), digest(state))
+            else:
+                pending = None
         except Exception:
             log.exception("pending sign-in lookup failed", extra={"event": "auth.sign_in"})
             return failed("server_error", "store_error")
@@ -114,6 +118,7 @@ def build_auth_router(settings: Settings) -> APIRouter:
             return failed("access_denied", "entra_error", keep_login_cookie=unmatched, entra_error=label)
         if unmatched:
             return failed("state_mismatch", "no_matching_pending_login", keep_login_cookie=True)
+        assert pending is not None
         if not code or len(code) > CODE_MAX_LEN:
             return failed("state_mismatch", "missing_code")
         try:

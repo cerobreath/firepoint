@@ -217,7 +217,7 @@ def segment_motion(
                 moving[k] = True
     moving = _close_gaps(moving, max(0, round(th.merge_gap_s / dt)))
     moving[0] = False
-    out = []
+    out: list[CameraMotion] = []
     for a, b in _runs(moving):
         if not seed[a : b + 1].any():
             continue

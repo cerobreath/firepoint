@@ -35,9 +35,7 @@ class TraceHandler(logging.Handler):
 
 
 def _fixed_clock(module) -> None:
-    real = module.datetime
-
-    class ReplayClock(real):
+    class ReplayClock(datetime):
         @classmethod
         def now(cls, tz=None):
             return EPOCH if tz is not None else EPOCH.replace(tzinfo=None)
@@ -83,8 +81,9 @@ def install(trace: Trace) -> None:
             trace.write("alert", **_alert_record(ev))
         return out
 
-    node.EdgeNode.step = step
-    cli.EdgeNode = node.EdgeNode
+    replacements: tuple[tuple[object, str, object], ...] = ((node.EdgeNode, "step", step), (cli, "EdgeNode", node.EdgeNode))
+    for target, name, replacement in replacements:
+        setattr(target, name, replacement)
 
 
 def main(argv: list[str] | None = None) -> int:

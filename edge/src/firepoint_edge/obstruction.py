@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import Protocol, cast
 
 import cv2
 import numpy as np
+from numpy.typing import NDArray
 
 from .config import CorridorConfig, ObstructionParams
 
@@ -37,6 +40,28 @@ class LatchedRegion:
     coverage: np.ndarray | None = None
 
 
+class MaskOperations(Protocol):
+    def compare(self, src: np.ndarray, scalar: float, operation: int) -> NDArray[np.uint8]: ...
+
+    def subtract(self, src: np.ndarray, scalar: float, *, dst: np.ndarray, mask: np.ndarray) -> np.ndarray: ...
+
+    def bitwise_and(self, first: NDArray[np.uint8], second: NDArray[np.uint8]) -> NDArray[np.uint8]: ...
+
+    def bitwise_not(self, src: NDArray[np.uint8]) -> NDArray[np.uint8]: ...
+
+    def inRange(self, src: np.ndarray, lower: float, upper: float) -> NDArray[np.uint8]: ...
+
+    def warpAffine(self, src: NDArray[np.uint8], matrix: np.ndarray, size: Sequence[int], *, flags: int, borderValue: int) -> NDArray[np.uint8]: ...
+
+
+mask_operations = cast(MaskOperations, cv2)
+
+
+def _minimum_area(corridor: CorridorConfig) -> int:
+    assert corridor.min_area_px is not None
+    return corridor.min_area_px
+
+
 class ObstructionDetector:
     def __init__(
         self, corridors: tuple[CorridorConfig, ...], params: ObstructionParams = ObstructionParams(), ignore_zones: tuple = (), references: dict | None = None
@@ -54,6 +79,7 @@ class ObstructionDetector:
         self._reference: np.ndarray | None = None
         self._foreground: np.ndarray | None = None
         self._previous: np.ndarray | None = None
+        self._allowed: NDArray[np.uint8]
         self._masks: list[np.ndarray] = []
         self._evidence: list[np.ndarray] = []
         self._warm: list[np.ndarray] = []
@@ -138,17 +164,18 @@ class ObstructionDetector:
         warped_evidence = {id(e): cv2.warpAffine(e, matrix, size, flags=cv2.INTER_NEAREST) for e in self._evidence}
         self._evidence = [warped_evidence[id(e)] for e in self._evidence]
         self._masks = [cv2.warpAffine(mask, matrix, size, flags=cv2.INTER_NEAREST) for mask in self._masks]
-        self._allowed = cv2.warpAffine(self._allowed, matrix, size, flags=cv2.INTER_NEAREST, borderValue=255)
+        self._allowed = mask_operations.warpAffine(self._allowed, matrix, size, flags=cv2.INTER_NEAREST, borderValue=255)
         for region in [*self._latched, *self._pending.values()]:
             region.mask = cv2.warpAffine(region.mask.astype(np.uint8), matrix, size, flags=cv2.INTER_NEAREST).astype(bool)
             if region.coverage is not None:
                 region.coverage = cv2.warpAffine(region.coverage.astype(np.uint8), matrix, size, flags=cv2.INTER_NEAREST).astype(bool)
             region.background = cv2.warpAffine(region.background, matrix, size, borderMode=cv2.BORDER_REPLICATE)
             x, y, w, h = region.event.bbox
-            corners = np.float32([[[x, y], [x + w, y], [x + w, y + h], [x, y + h]]])
+            corners = np.array([[[x, y], [x + w, y], [x + w, y + h], [x, y + h]]], dtype=np.float32)
             moved = cv2.transform(corners, transform)[0]
             lo, hi = np.floor(moved.min(axis=0)).astype(int), np.ceil(moved.max(axis=0)).astype(int)
-            region.event = replace(region.event, bbox=(*map(int, lo), *map(int, hi - lo)))
+            bbox_size = hi - lo
+            region.event = replace(region.event, bbox=(int(lo[0]), int(lo[1]), int(bbox_size[0]), int(bbox_size[1])))
         self._previous = None
 
     def acknowledge(self, event_id: int) -> None:
@@ -157,6 +184,7 @@ class ObstructionDetector:
             self._latched.append(region)
 
     def _rebase(self, mask: np.ndarray) -> None:
+        assert self._long is not None and self._short is not None and self._current is not None
         for evidence in self._evidence:
             evidence[mask] = 0
         self._long[mask] = self._current[mask]
@@ -225,6 +253,7 @@ class ObstructionDetector:
         self._long = self._reference.copy()
         self._short = self._reference.copy()
         if keep_latches and old_long is not None:
+            assert old_short is not None
             for region in [*self._latched, *self._pending.values()]:
                 self._long[region.mask] = old_long[region.mask]
                 self._short[region.mask] = old_short[region.mask]
@@ -236,6 +265,7 @@ class ObstructionDetector:
         self._previous = None
         self._sample_stride = max(1, math.ceil(math.sqrt(reference.size / 1024)))
         self._reference_elapsed = 0.0
+        assert self._last_t is not None
         self._startup_reference_t = -math.inf if keep_latches else self._last_t
 
     def _warmup(self, frame: np.ndarray, dt: float) -> None:
@@ -258,6 +288,7 @@ class ObstructionDetector:
             self._warm.clear()
 
     def _compensate(self, frame: np.ndarray) -> np.ndarray | None:
+        assert self._reference is not None and self._long is not None and self._foreground is not None
         stride = self._sample_stride
         current = frame[::stride, ::stride].astype(np.float64).ravel()
         reference = self._reference[::stride, ::stride].astype(np.float64).ravel()
@@ -266,7 +297,7 @@ class ObstructionDetector:
             noise = 1.4826 * float(np.median(np.abs(residual - np.median(residual)))) / math.sqrt(2)
             threshold = self.p.noise_k * max(self.p.noise_floor, noise)
             if abs(threshold / self.noise_threshold - 1) > 0.1:
-                foreground = cv2.compare(cv2.absdiff(self._previous, self._long), threshold, cv2.CMP_GT) & self._arrival
+                foreground = mask_operations.compare(cv2.absdiff(self._previous, self._long), threshold, cv2.CMP_GT) & self._arrival
                 self._foreground = cv2.dilate(foreground, self._kernel)
             self.noise_threshold = threshold
         usable = (self._foreground[::stride, ::stride].ravel() == 0) & (current > 2) & (current < 253) & (reference > 2) & (reference < 253)
@@ -301,6 +332,7 @@ class ObstructionDetector:
         return compensated
 
     def _update_latches(self, short_fg: np.ndarray) -> None:
+        assert self._current is not None
         kept = []
         for region in self._latched:
             x, y, w, h = region.event.bbox
@@ -328,6 +360,7 @@ class ObstructionDetector:
         self._latched = kept
 
     def _removed_startup_object(self, mask: np.ndarray) -> bool:
+        assert self._long is not None and self._current is not None
         first_seen = self._since[mask]
         valid = first_seen[np.isfinite(first_seen)]
         if not valid.size or float(np.median(valid)) > self._startup_reference_t + self.p.startup_window_s:
@@ -346,9 +379,10 @@ class ObstructionDetector:
             region.coverage = combined
 
     def _events(self, candidate: np.ndarray, t: float) -> None:
+        assert self._long is not None and self._current is not None
         _, labels, stats, _ = cv2.connectedComponentsWithStats(candidate, connectivity=8)
         ox, oy = self._origin
-        minimum = min(c.min_area_px for c in self.corridors if c.id not in self.disabled)
+        minimum = min(_minimum_area(c) for c in self.corridors if c.id not in self.disabled)
         eligible = np.flatnonzero(stats[1:, cv2.CC_STAT_AREA] >= minimum) + 1
         for label in eligible:
             x, y, w, h, area = (int(v) for v in stats[label])
@@ -358,7 +392,7 @@ class ObstructionDetector:
             local_mask = labels[sub] == label
             mature = []
             for corridor, polygon, evidence in zip(self.corridors, self._masks, self._evidence, strict=True):
-                if corridor.id in self.disabled or area < corridor.min_area_px or not polygon[y + h - 1, x + w // 2]:
+                if corridor.id in self.disabled or area < _minimum_area(corridor) or not polygon[y + h - 1, x + w // 2]:
                     continue
                 if float(np.median(evidence[sub][local_mask])) + 1e-5 >= corridor.alarm_s:
                     mature.append(corridor)
@@ -392,8 +426,10 @@ class ObstructionDetector:
         if self._odd_shape != shape:
             self._odd_shape, self._odd_since = shape, t
             log.warning("obstruction skipped unexpected frame size %s", shape)
-        elif t - self._odd_since >= self.p.size_change_s:
-            self.disable("sustained frame size changed; recalibrate polygons")
+        else:
+            assert self._odd_since is not None
+            if t - self._odd_since >= self.p.size_change_s:
+                self.disable("sustained frame size changed; recalibrate polygons")
         return False
 
     def process(self, frame: np.ndarray, t: float, paused: bool = False, camera_moving: bool = False) -> list[Obstruction]:
@@ -448,13 +484,14 @@ class ObstructionDetector:
         self.fit_failure_s = 0.0
         self._clock += dt
         self._current = compensated
+        assert self._short is not None and self._reference is not None
         long_difference = cv2.absdiff(compensated, self._long)
-        long_fg = cv2.compare(long_difference, self.noise_threshold, cv2.CMP_GT)
-        short_fg = cv2.compare(cv2.absdiff(compensated, self._short), self.noise_threshold, cv2.CMP_GT)
+        long_fg = mask_operations.compare(long_difference, self.noise_threshold, cv2.CMP_GT)
+        short_fg = mask_operations.compare(cv2.absdiff(compensated, self._short), self.noise_threshold, cv2.CMP_GT)
         self._arrival |= short_fg
         returned = long_difference < 0.5 * self.noise_threshold
         self._arrival[returned] = 0
-        candidate = cv2.bitwise_and(long_fg, cv2.bitwise_not(short_fg))
+        candidate = mask_operations.bitwise_and(long_fg, mask_operations.bitwise_not(short_fg))
         candidate &= self._arrival
         candidate &= self._allowed
         new_foreground = (long_fg != 0) & np.isnan(self._since)
@@ -468,10 +505,10 @@ class ObstructionDetector:
             if corridor.id in self.disabled or id(evidence) in updated:
                 continue
             updated.add(id(evidence))
-            growing |= cv2.bitwise_and(candidate, cv2.compare(evidence, corridor.alarm_s, cv2.CMP_LT))
-            approaching = cv2.inRange(evidence, max(0, corridor.alarm_s - dt - 1e-5), corridor.alarm_s - 1e-5)
+            growing |= mask_operations.bitwise_and(candidate, mask_operations.compare(evidence, corridor.alarm_s, cv2.CMP_LT))
+            approaching = mask_operations.inRange(evidence, max(0, corridor.alarm_s - dt - 1e-5), corridor.alarm_s - 1e-5)
             newly_mature |= approaching & candidate
-            cv2.subtract(evidence, dt * self.p.decay_rate, dst=evidence, mask=cv2.bitwise_not(candidate))
+            mask_operations.subtract(evidence, dt * self.p.decay_rate, dst=evidence, mask=mask_operations.bitwise_not(candidate))
             cv2.add(evidence, dt, dst=evidence, mask=candidate)
             np.clip(evidence, 0, corridor.alarm_s, out=evidence)
         ox, oy = self._origin
@@ -480,15 +517,15 @@ class ObstructionDetector:
             sub = (slice(max(0, y - oy), max(0, y - oy + h)), slice(max(0, x - ox), max(0, x - ox + w)))
             coverage = region.coverage if region.coverage is not None else region.mask
             newly_mature[sub][coverage[sub]] = 0
-        if cv2.countNonZero(newly_mature) and min(c.min_area_px for c in self.corridors) >= 3:
+        if cv2.countNonZero(newly_mature) and min(_minimum_area(c) for c in self.corridors) >= 3:
             neighbours = cv2.boxFilter(candidate, cv2.CV_16U, (5, 5), normalize=False, borderType=cv2.BORDER_CONSTANT)
-            newly_mature &= cv2.compare(neighbours, 3 * 255, cv2.CMP_GE)
+            newly_mature &= mask_operations.compare(neighbours, 3 * 255, cv2.CMP_GE)
         if cv2.countNonZero(newly_mature):
             self._events(candidate, t)
         self._stalled[growing != 0] = 0
-        cv2.add(self._stalled, dt, dst=self._stalled, mask=cv2.bitwise_not(growing))
-        absorb = cv2.compare(self._stalled, max(self.p.long_term_s, 2 * max(c.alarm_s for c in self.corridors)), cv2.CMP_GE)
-        update = cv2.bitwise_not(long_fg & self._arrival) | absorb
+        cv2.add(self._stalled, dt, dst=self._stalled, mask=mask_operations.bitwise_not(growing))
+        absorb = mask_operations.compare(self._stalled, max(self.p.long_term_s, 2 * max(c.alarm_s for c in self.corridors)), cv2.CMP_GE)
+        update = mask_operations.bitwise_not(long_fg & self._arrival) | absorb
         for region in [*self._latched, *self._pending.values()]:
             update[region.coverage if region.coverage is not None else region.mask] = 0
         cv2.accumulateWeighted(compensated, self._long, -math.expm1(-dt / self.p.long_term_s), mask=update)

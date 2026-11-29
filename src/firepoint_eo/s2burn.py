@@ -5,8 +5,11 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
+from affine import Affine
+from numpy.typing import NDArray
 from pyproj import Transformer
 from rasterio import features
 from rasterio.io import MemoryFile
@@ -37,6 +40,18 @@ class S2Scene:
     scene_id: str
     acquired: datetime
     cloud_cover: float
+
+
+class SceneRaster(TypedDict):
+    nbr: NDArray[np.float32]
+    nhi: NDArray[np.float32]
+    b12: NDArray[np.float32]
+    b8a: NDArray[np.float32]
+    valid: NDArray[np.bool_]
+    clear: NDArray[np.bool_]
+    fire_ok: NDArray[np.bool_]
+    water: NDArray[np.bool_]
+    transform: Affine
 
 
 @dataclass(frozen=True)
@@ -85,7 +100,7 @@ def search_s2(client: CdseClient, bbox, start: datetime, end: datetime, max_cc: 
     return sorted(scenes.values(), key=lambda s: s.acquired)
 
 
-def fetch(client: CdseClient, grid: Grid, scene: S2Scene) -> dict:
+def fetch(client: CdseClient, grid: Grid, scene: S2Scene) -> SceneRaster:
     t0, t1 = scene.acquired - timedelta(minutes=30), scene.acquired + timedelta(minutes=30)
     payload = {
         "input": {
@@ -140,14 +155,21 @@ def run_burn(
     grid = make_grid(bbox, 20.0)
     scenes = search_s2(client, bbox, event - timedelta(days=pre_days), event + timedelta(days=post_days), params.max_cloud_cover)
 
-    pre, post, log_rows, fires, tr = [], [], [], [], None
+    pre: list[tuple[S2Scene, SceneRaster]] = []
+    post: list[tuple[S2Scene, SceneRaster]] = []
+    log_rows, fires, tr = [], [], None
     persistent = None
     hot_post = []
     for s in scenes:
         d = fetch(client, grid, s)
         tr = d["transform"]
-        clear_frac = float(d["clear"].sum() / max(d["valid"].sum(), 1))
-        row = {"scene": s.scene_id, "date": s.acquired.isoformat(), "tile_cloud_cover": s.cloud_cover, "aoi_clear": round(clear_frac, 3)}
+        clear_frac = float(d["clear"].sum() / max(int(d["valid"].sum()), 1))
+        row: dict[str, str | float | bool | None] = {
+            "scene": s.scene_id,
+            "date": s.acquired.isoformat(),
+            "tile_cloud_cover": s.cloud_cover,
+            "aoi_clear": round(clear_frac, 3),
+        }
         hot = d["fire_ok"] & (d["nhi"] > 0) & (d["b12"] > d["b8a"]) & (d["b12"] > params.nhi_b12_floor) & ~d["water"]
         if s.acquired < event:
             persistent = hot if persistent is None else (persistent | hot)
@@ -173,7 +195,7 @@ def run_burn(
         if hot.any():
             fires.append((s, hot))
 
-    manifest = {
+    manifest: dict[str, object] = {
         "aoi_bbox_wgs84": list(bbox),
         "event_utc": event.isoformat(),
         "grid": {"epsg": grid.epsg, "w": grid.width, "h": grid.height, "res_m": 20},

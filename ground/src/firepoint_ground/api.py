@@ -161,7 +161,7 @@ def _parse_bbox(bbox: str | None) -> tuple[float, float, float, float] | None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "bbox must be minLon,minLat,maxLon,maxLat") from e
     if len(parts) != 4 or parts[0] > parts[2] or parts[1] > parts[3]:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "bbox must be minLon,minLat,maxLon,maxLat")
-    return parts  # type: ignore[return-value]
+    return parts
 
 
 def _declared_too_large(request: Request, limit: int) -> bool:
@@ -267,7 +267,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "operator sign-in required", headers={"WWW-Authenticate": "Bearer"})
         return who
 
-
     @app.get("/healthz", include_in_schema=False)
     async def healthz():
         return {"ok": True}
@@ -293,7 +292,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/metrics", include_in_schema=False)
     async def metrics():
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
-
 
     @app.post("/api/v1/evidence:batch", response_model=BatchReply)
     async def evidence_batch(body: EvidenceBatch, request: Request):
@@ -347,7 +345,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return await service.import_screen(st.pool, st.store, body.run_name, body.candidates, body.manifest, body.sites, who.name, s.max_crop_bytes)
         except ValueError as e:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(e)) from e
-
 
     async def _camera_tasks(request: Request, limit: int) -> dict:
         st = request.app.state
@@ -510,7 +507,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return JSONResponse(body, headers=NO_STORE)
 
     app.include_router(build_auth_router(s))
-
 
     @app.get("/api/v1/stream")
     async def stream(request: Request, _: Principal = Depends(reader)):

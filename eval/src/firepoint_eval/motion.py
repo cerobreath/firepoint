@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import cast
 
 import cv2
 import numpy as np
+from numpy.typing import NDArray
 
 IDENTITY = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
 MIN_RANSAC_INLIERS = 20
@@ -40,9 +43,9 @@ class MotionSample:
 class Preprocessor:
     def __init__(self) -> None:
         self.clahe = cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8))
-        self.orb = cv2.ORB_create(nfeatures=3000, scaleFactor=1.2, nlevels=8, edgeThreshold=15, fastThreshold=5)
+        self.orb = cv2.ORB.create(nfeatures=3000, scaleFactor=1.2, nlevels=8, edgeThreshold=15, fastThreshold=5)
 
-    def features(self, gray: np.ndarray) -> tuple[list, np.ndarray | None]:
+    def features(self, gray: np.ndarray) -> tuple[Sequence[cv2.KeyPoint], np.ndarray | None]:
         return self.orb.detectAndCompute(self.clahe.apply(gray), None)
 
 
@@ -63,8 +66,8 @@ def ransac_similarity(kp_a, des_a, kp_b, des_b) -> tuple[np.ndarray | None, int]
     good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.8 * p[1].distance]
     if len(good) < 8:
         return None, 0
-    src = np.float32([kp_a[m.queryIdx].pt for m in good])
-    dst = np.float32([kp_b[m.trainIdx].pt for m in good])
+    src = np.array([kp_a[m.queryIdx].pt for m in good], dtype=np.float32)
+    dst = np.array([kp_b[m.trainIdx].pt for m in good], dtype=np.float32)
     warp, mask = cv2.estimateAffinePartial2D(src, dst, method=cv2.RANSAC, ransacReprojThreshold=2.0, maxIters=4000, confidence=0.999)
     if warp is None:
         return None, 0
@@ -83,7 +86,8 @@ def ecc_refine(grad_a: np.ndarray, grad_b: np.ndarray, init: np.ndarray, levels:
     warp[:, 2] /= scale
     for a, b in reversed(pyramid):
         try:
-            rho, warp = cv2.findTransformECC(a, b, warp, cv2.MOTION_AFFINE, criteria, None, 5)
+            rho, refined = cv2.findTransformECC(a, b, warp, cv2.MOTION_AFFINE, criteria, None)
+            warp = cast(NDArray[np.float32], refined)
         except cv2.error:
             return None, 0.0
         if a is not grad_a:
@@ -123,14 +127,21 @@ def register(prev_gray, prev_feat, prev_grad, gray, feat, grad) -> Registration:
     shape = gray.shape
     ransac, inliers = ransac_similarity(prev_feat[0], prev_feat[1], feat[0], feat[1])
     have_ransac = ransac is not None and inliers >= MIN_RANSAC_INLIERS
-    init = ransac if have_ransac else phase_init(prev_grad, grad)
+    if have_ransac:
+        assert ransac is not None
+        init = ransac
+    else:
+        init = phase_init(prev_grad, grad)
     ecc, rho = ecc_refine(prev_grad, grad, init, levels=2 if have_ransac else 3)
     if ecc is None:
         if have_ransac:
+            assert ransac is not None
             return Registration(ransac, "ransac", inliers, 0.0)
         return Registration(init, "phase", inliers, 0.0)
-    if have_ransac and inliers >= 2 * MIN_RANSAC_INLIERS and warp_disagreement(ecc, ransac, shape) > ECC_AGREEMENT_PX:
-        return Registration(ransac, "ransac", inliers, rho)
+    if have_ransac and inliers >= 2 * MIN_RANSAC_INLIERS:
+        assert ransac is not None
+        if warp_disagreement(ecc, ransac, shape) > ECC_AGREEMENT_PX:
+            return Registration(ransac, "ransac", inliers, rho)
     return Registration(ecc, "ransac+ecc" if have_ransac else "phase+ecc", inliers, rho)
 
 

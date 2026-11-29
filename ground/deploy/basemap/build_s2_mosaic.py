@@ -15,8 +15,8 @@ import numpy as np
 import rasterio
 from PIL import Image
 from rasterio.enums import Resampling
-from rasterio.vrt import WarpedVRT
 from rasterio.transform import from_bounds
+from rasterio.vrt import WarpedVRT
 
 STAC_ITEMS = "https://stac.dataspace.copernicus.eu/v1/collections/sentinel-2-global-mosaics/items"
 EODATA_ENDPOINT = "eodata.dataspace.copernicus.eu"
@@ -132,9 +132,10 @@ class MosaicReader:
         tile_transform = from_bounds(*bounds, TILE_PX, TILE_PX)
         with rasterio.open(path) as probe:
             level = _overview_level(probe.overviews(1), probe.res[0], _ground_metres_per_pixel(bounds, zoom))
-        with rasterio.open(path, overview_level=level) if level is not None else rasterio.open(path) as src, WarpedVRT(
-            src, crs="EPSG:3857", transform=tile_transform, width=TILE_PX, height=TILE_PX, resampling=Resampling.average, nodata=0
-        ) as vrt:
+        with (
+            rasterio.open(path, overview_level=level) if level is not None else rasterio.open(path) as src,
+            WarpedVRT(src, crs="EPSG:3857", transform=tile_transform, width=TILE_PX, height=TILE_PX, resampling=Resampling.average, nodata=0) as vrt,
+        ):
             return vrt.read(1).astype(np.float32)
 
 

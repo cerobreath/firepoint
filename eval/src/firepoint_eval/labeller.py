@@ -120,6 +120,7 @@ def label_clip(
     th = MotionThresholds()
     p = EventParams()
     cached = out_dir / f"{video.stem}.motion.json"
+    shape: tuple[int, int] | None
     if reuse_motion and cached.exists():
         samples, warps, shape = load_motion(cached, limit_s)
     else:

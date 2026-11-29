@@ -8,6 +8,7 @@ from shapely.geometry import Point
 from firepoint_eo.cdse import S1Scene, _scenes_from_features
 from firepoint_eo.change import detect_change, lee_filter
 from firepoint_eo.pipeline import SelectionError, make_grid, select_scenes
+from firepoint_eo.pwtt import TrackStack, pwtt, welch_t
 from firepoint_eo.sites import Site
 from firepoint_eo.zones import prioritise, vectorize
 
@@ -119,9 +120,6 @@ def test_grid_utm_and_limits():
     assert g.epsg == 32636 and 0 < g.width < 2500
     with pytest.raises(ValueError):
         make_grid((30.0, 50.0, 31.0, 51.0), 10)
-
-
-from firepoint_eo.pwtt import TrackStack, pwtt, welch_t  # noqa: E402
 
 
 def _track(rng, name, n_pre, n_post, drop_db=0.0):

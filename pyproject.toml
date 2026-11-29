@@ -38,3 +38,17 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["E731", "SIM108", "RUF001", "RUF002", "RUF003", "B008"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src/firepoint_eo", "edge/src/firepoint_edge", "ground/src/firepoint_ground", "eval/src/firepoint_eval"]
+mypy_path = ["src", "edge/src", "ground/src", "eval/src"]
+explicit_package_bases = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+strict_equality = true
+
+[[tool.mypy.overrides]]
+module = ["asyncpg", "rasterio.*", "shapely.*", "scipy.*", "h3", "pymavlink.*", "boto3", "botocore.*"]
+ignore_missing_imports = true

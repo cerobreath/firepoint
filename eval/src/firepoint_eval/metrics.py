@@ -42,7 +42,10 @@ def trace_from_records(records: list[dict]) -> Trace:
             continue
         if kind == "alert":
             bbox = r.get("bbox")
-            alerts.append(Alert(float(ts), tuple(float(v) for v in bbox) if bbox else None, r.get("label"), r.get("priority")))
+            bounds = tuple(float(v) for v in bbox) if bbox else None
+            if bounds is not None:
+                assert len(bounds) == 4
+            alerts.append(Alert(float(ts), bounds, r.get("label"), r.get("priority")))
         elif kind == "step":
             step_t.append(float(ts))
             step_ms.append(float(r["ms"]))
@@ -237,9 +240,11 @@ def aggregate(clips: list[dict], max_rate_10min: float = 2.0, max_ms: float = 20
     def total(path: tuple[str, ...]) -> float:
         acc = 0.0
         for c in clips:
-            v = c
+            v: object = c
             for k in path:
+                assert isinstance(v, dict)
                 v = v[k]
+            assert v is None or isinstance(v, (int, float))
             acc += v or 0
         return acc
 

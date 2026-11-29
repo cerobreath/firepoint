@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from http import HTTPStatus
 from pathlib import Path
+from typing import TypedDict
 
 from .store import Outbox
 
@@ -60,6 +61,17 @@ def backoff_delay(failures: int, interval_s: float, max_backoff_s: float) -> flo
     return random.uniform(0, min(max_backoff_s, interval_s * 2 ** min(failures, 6)))
 
 
+class DeliveryState(TypedDict):
+    last_ok: str | None
+    last_error: str | None
+    sent: int
+
+
+class SyncState(DeliveryState):
+    online: bool | None
+    offline_since: str | None
+
+
 class Syncer(threading.Thread):
     def __init__(
         self,
@@ -78,7 +90,7 @@ class Syncer(threading.Thread):
         self.link = GroundLink(self.server, device_id, token, timeout_s)
         self._stopping = threading.Event()
         self._failures = 0
-        self.state = {"online": None, "last_ok": None, "last_error": None, "offline_since": None, "sent": 0}
+        self.state: SyncState = {"online": None, "last_ok": None, "last_error": None, "offline_since": None, "sent": 0}
 
     def stop(self) -> None:
         self._stopping.set()
@@ -98,7 +110,7 @@ class Syncer(threading.Thread):
                 delay = backoff_delay(self._failures, self.interval_s, self.max_backoff_s)
                 if self.state["online"] is not False:
                     self.state["offline_since"] = datetime.now(UTC).isoformat()
-                self.state.update(online=False, last_error=f"{type(exc).__name__}: {exc}"[:300])
+                self.state.update({"online": False, "last_error": f"{type(exc).__name__}: {exc}"[:300]})
                 log.warning("sync failed (%s), retry in %.1fs", exc, delay)
             self._stopping.wait(delay)
 
@@ -152,7 +164,7 @@ class Syncer(threading.Thread):
 
     def _ok(self) -> None:
         self._failures = 0
-        self.state.update(online=True, last_ok=datetime.now(UTC).isoformat(), last_error=None, offline_since=None)
+        self.state.update({"online": True, "last_ok": datetime.now(UTC).isoformat(), "last_error": None, "offline_since": None})
 
 
 def wait_for(predicate, timeout_s: float = 5.0, step: float = 0.05) -> bool:

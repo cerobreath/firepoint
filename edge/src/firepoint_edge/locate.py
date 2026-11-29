@@ -31,6 +31,7 @@ class Locator:
         self.geo = None
         pl = cfg.platform
         if pl.kind == "drone":
+            assert cfg.camera.hfov_deg is not None
             self.geo = Geolocator(
                 cfg.camera.hfov_deg,
                 cfg.camera.vfov_deg,

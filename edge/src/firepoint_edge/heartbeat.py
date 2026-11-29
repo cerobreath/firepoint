@@ -6,7 +6,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from .sync import GroundLink, backoff_delay
+from .sync import DeliveryState, GroundLink, backoff_delay
 
 log = logging.getLogger(__name__)
 
@@ -57,7 +57,7 @@ class HeartbeatSender(threading.Thread):
         self.link = GroundLink((server or "").rstrip("/"), device_id, token, timeout_s)
         self._stopping = threading.Event()
         self._failures = 0
-        self.state = {"last_ok": None, "last_error": None, "sent": 0}
+        self.state: DeliveryState = {"last_ok": None, "last_error": None, "sent": 0}
 
     def stop(self) -> None:
         self._stopping.set()
@@ -80,6 +80,6 @@ class HeartbeatSender(threading.Thread):
         body = json.dumps(heartbeat_payload(self.status()), default=str).encode()
         reply = self.link.post(HEARTBEAT_PATH, body)
         self._failures = 0
-        self.state.update(last_ok=datetime.now(UTC).isoformat(), last_error=None, sent=self.state["sent"] + 1)
+        self.state.update({"last_ok": datetime.now(UTC).isoformat(), "last_error": None, "sent": self.state["sent"] + 1})
         if self.on_reply is not None and isinstance(reply, dict):
             self.on_reply(reply)

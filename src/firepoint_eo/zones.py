@@ -8,6 +8,7 @@ from affine import Affine
 from rasterio import features
 from shapely import STRtree
 from shapely.geometry import Point, mapping, shape
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 
 from .geo import reproject
@@ -24,7 +25,7 @@ class PriorityParams:
 @dataclass
 class Zone:
     zone_id: int
-    geom_utm: object
+    geom_utm: BaseGeometry
     n_pixels: int
     area_m2: float
     mean_db: float

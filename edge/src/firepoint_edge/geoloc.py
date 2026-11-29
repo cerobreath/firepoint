@@ -172,7 +172,7 @@ class Geolocator:
         az = (math.degrees(math.atan2(major[1], major[0])) + 360.0) % 180.0
 
         lat, lon = offset_to_latlon(pose.lat, pose.lon, n0, e0)
-        corners = []
+        corners: list[list[float]] = []
         for cu, cv in ((x, y), (x + bw, y), (x + bw, y + bh), (x, y + bh)):
             c = self._ground(p, earth, self._ray(cu, cv, w, h))
             if c is None:

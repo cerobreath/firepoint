@@ -36,7 +36,7 @@ def _tile_features(image: np.ndarray, mask: np.ndarray, regions: list[tuple[slic
     for rows, cols in regions:
         corners = cv2.goodFeaturesToTrack(image[rows, cols], mask=mask[rows, cols], maxCorners=8, qualityLevel=0.05, minDistance=5, blockSize=5)
         if corners is not None:
-            found.append(corners + np.float32([cols.start, rows.start]))
+            found.append(corners + np.array([cols.start, rows.start], dtype=np.float32))
     return np.concatenate(found) if found else None
 
 
@@ -140,10 +140,10 @@ def estimate_motion(
                     if len(located) >= 8 and selected.mean() >= 0.65 and support >= tile_support:
                         matrix = fitted
     if matrix is None and not static_scene and response > 0.15 and np.hypot(dx, dy) / scale > 0.7:
-        moved = cv2.warpAffine(prev, np.float32([[1, 0, dx], [0, 1, dy]]), (width, height), borderMode=cv2.BORDER_REPLICATE)
+        moved = cv2.warpAffine(prev, np.array([[1, 0, dx], [0, 1, dy]], dtype=np.float32), (width, height), borderMode=cv2.BORDER_REPLICATE)
         raw, aligned = np.abs(normalized - prev), np.abs(normalized - moved)
         noise = max(1.0, 3 * float(np.median(aligned[background]))) if background.any() else 1.0
-        better = 0
+        better: int | np.integer = 0
         for region in regions:
             mask = background[region]
             if mask.mean() < 0.5:
@@ -153,13 +153,13 @@ def estimate_motion(
         support = better / len(regions)
         stats["motion_tiles"] = max(stats["motion_tiles"], support)
         if support >= tile_support:
-            matrix = np.float64([[1, 0, dx], [0, 1, dy]])
+            matrix = np.array([[1, 0, dx], [0, 1, dy]], dtype=np.float64)
     if matrix is not None:
         stats["static_votes"] = _static_votes(prev, normalized, matrix, regions)
     displacement = 0.0
     turned = False
     if matrix is not None:
-        centre = np.float32([[[width / 2, height / 2]]])
+        centre = np.array([[[width / 2, height / 2]]], dtype=np.float32)
         displacement = float(np.linalg.norm(cv2.transform(centre, matrix)[0, 0] - centre[0, 0]) / scale)
         rotation = float(np.degrees(np.arctan2(matrix[1, 0], matrix[0, 0])))
         zoom = float(np.hypot(matrix[0, 0], matrix[1, 0]))

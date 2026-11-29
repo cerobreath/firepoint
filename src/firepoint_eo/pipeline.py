@@ -210,6 +210,7 @@ def run(cfg: RunConfig) -> dict:
             raise SelectionError(f"track {track} has too few scenes after QC ({len(before)} ref, {len(after)} post)")
         result = detect_change(bvv, bvh, avv, avh, cfg.change)
 
+    assert transform is not None
     zones = vectorize(result.labels, result.delta_db, result.zscore, transform)
     if track_z:
         for z in zones:

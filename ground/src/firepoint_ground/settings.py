@@ -43,8 +43,8 @@ class Settings(BaseSettings):
     entra_reader_role: str = "Viewer"
     entra_external_tenants: str = ""
     entra_external_role: Literal["reader", "writer"] = "reader"
-    session_ttl_s: int = Field(8 * 3600, ge=300, le=7 * 24 * 3600)
-    session_idle_ttl_s: int = Field(3600, ge=60, le=7 * 24 * 3600)
+    session_ttl_s: int = Field(default=8 * 3600, ge=300, le=7 * 24 * 3600)
+    session_idle_ttl_s: int = Field(default=3600, ge=60, le=7 * 24 * 3600)
     dev_insecure_cookies: bool = False
     entra_mock: bool = False
 
@@ -68,9 +68,9 @@ class Settings(BaseSettings):
     feed_s3_revisit_h: float = 24.0
     feed_s3_timeliness_h: float = 3.0
 
-    live_stream_fps: float = Field(4.0, gt=0, le=15)
-    live_max_viewers: int = Field(8, ge=1, le=100)
-    live_idle_close_s: float = Field(30.0, gt=0, le=600)
+    live_stream_fps: float = Field(default=4.0, gt=0, le=15)
+    live_max_viewers: int = Field(default=8, ge=1, le=100)
+    live_idle_close_s: float = Field(default=30.0, gt=0, le=600)
 
     @field_validator("s3_public_endpoint", "public_origin", "entra_authority")
     @classmethod

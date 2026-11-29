@@ -121,7 +121,7 @@ def replay(cfg: EdgeConfig, out: Path | None, pose_offset_s: float = 0.0) -> int
             )
             if writer is None:
                 out.parent.mkdir(parents=True, exist_ok=True)
-                writer = cv2.VideoWriter(str(out), cv2.VideoWriter_fourcc(*"mp4v"), output_fps, (img.shape[1], img.shape[0]))
+                writer = cv2.VideoWriter(str(out), cv2.VideoWriter.fourcc(*"mp4v"), output_fps, (img.shape[1], img.shape[0]))
             writer.write(img)
     cap.release()
     if writer is not None:

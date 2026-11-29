@@ -297,6 +297,7 @@ class Source:
         while not stop.is_set():
             if self.cap is None or not self.cap.isOpened():
                 self._open()
+            assert self.cap is not None
             ok, frame = self.cap.read()
             if ok:
                 self._backoff = 0.5
@@ -336,7 +337,7 @@ class EdgeNode:
         self.pusher = FramePusher(self.preview_frame, self.syncer.link)
         self.heartbeat = HeartbeatSender(self.status, cfg.server, cfg.device_id, cfg.token, on_reply=self._on_heartbeat_reply)
         self.preview_url = preview_url(cfg.preview_url, cfg.http_bind, cfg.http_port, cfg.server)
-        self.lat = deque(maxlen=200)
+        self.lat: deque[float] = deque(maxlen=200)
         self.frames = 0
         self.processed = 0
         self.confirmed = 0
@@ -505,7 +506,7 @@ class EdgeNode:
             self.camera_travel = (tx, ty) if transform is None else (tx + res.camera_dxdy[0], ty + res.camera_dxdy[1])
             if transform is not None:
                 self._camera_transform = np.vstack([transform, [0, 0, 1]]) @ self._camera_transform
-            corners = np.float32([[[0, 0], [gray.shape[1], 0], [0, gray.shape[0]], [gray.shape[1], gray.shape[0]]]])
+            corners = np.array([[[0, 0], [gray.shape[1], 0], [0, gray.shape[0]], [gray.shape[1], gray.shape[0]]]], dtype=np.float32)
             travel = np.linalg.norm(cv2.transform(corners, self._camera_transform[:2])[0] - corners[0], axis=1).max()
             if transform is not None and travel > self.cfg.camera_reset_px and not self._view_reset_in_motion:
                 self._view_reset_in_motion = True
@@ -602,6 +603,7 @@ class EdgeNode:
                 self.static_alerts.setdefault(tid, StaticAlert(tr.bbox[2] * tr.bbox[3], tr.peak_z, tr.hist[-1].mean_z))
                 if baseline_region is None:
                     self.baseline_regions.append(BaselineRegion(tr.bbox, tr.peak_z, tr.bbox[2] * tr.bbox[3]))
+                    assert self._startup_until is not None
                     if tr.first_t <= self._startup_until:
                         out += self._startup_notice(tr, gray, t_utc)
                 continue
@@ -716,6 +718,7 @@ class EdgeNode:
         self.pusher.set_fps(reply.get("stream_fps", 0))
 
     def _settle_camera_move(self, new_view_baseline_until: float) -> None:
+        assert self.camera_travel is not None
         dx, dy = self.camera_travel
         self.camera_travel = None
         travel = math.hypot(dx, dy)

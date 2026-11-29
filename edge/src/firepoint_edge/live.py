@@ -14,7 +14,7 @@ from typing import NamedTuple
 import cv2
 import numpy as np
 
-from .sync import GroundLink
+from .sync import DeliveryState, GroundLink
 
 log = logging.getLogger(__name__)
 
@@ -60,6 +60,12 @@ def clamp_fps(value) -> float:
     return min(fps, MAX_STREAM_FPS)
 
 
+class FramePushState(DeliveryState):
+    requested_fps: float
+    skipped: int
+    errors: int
+
+
 class FramePusher(threading.Thread):
     def __init__(
         self,
@@ -79,7 +85,7 @@ class FramePusher(threading.Thread):
         self._stopping = threading.Event()
         self._failures = 0
         self._last_seq: int | None = None
-        self.state = {"requested_fps": 0.0, "sent": 0, "skipped": 0, "errors": 0, "last_ok": None, "last_error": None}
+        self.state: FramePushState = {"requested_fps": 0.0, "sent": 0, "skipped": 0, "errors": 0, "last_ok": None, "last_error": None}
 
     @property
     def fps(self) -> float:
