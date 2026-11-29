@@ -47,14 +47,14 @@ flowchart LR
   BM --> UI
 ```
 
-One contract binds the three packages: `firepoint/src/firepoint_eo/contract.py` (Evidence: kind, sensor, UTC time,
+One contract binds the three packages: `src/firepoint_eo/contract.py` (Evidence: kind, sensor, UTC time,
 WGS84 geometry, `position_uncertainty_m`, `confidence`, deterministic UUIDv5 id; schema 1.1).
 
 | Package | Path | Detail |
 |---|---|---|
-| Satellite screening | `firepoint/src/firepoint_eo` | `firepoint/README.md` |
-| Edge node (Pi 5) | `firepoint/edge` | `firepoint/edge/README.md` |
-| Ground station and console | `firepoint/ground`, `firepoint/ground/web` | `firepoint/ground/README.md` |
+| Satellite screening | `src/firepoint_eo` | `docs/satellite-screening.md` |
+| Edge node (Pi 5) | `edge` | `edge/README.md` |
+| Ground station and console | `ground`, `ground/web` | `ground/README.md` |
 
 ## Requirement coverage
 
@@ -63,9 +63,9 @@ Status words: **done** (built and shown working on real inputs), **partly** (bui
 
 | Spec requirement | What we built (paths) | Evidence | Status and limits |
 |---|---|---|---|
-| Use a Raspberry Pi 5 and the Kurbas-640 | Bench rig: Pi 5 (8 GB) + the Kurbas-640 from the Fire Point kit, `firepoint/edge/deploy/` (systemd unit, MediaMTX, deploy script) | Camera enumerates as USB `5474:ffff`, 640x512; runs live as device `fp-edge-01` | **done**. The USB stream is 8-bit with in-camera AGC: pixel values are not temperatures |
-| Copernicus data establishes geographic context, assesses observable changes or prioritizes areas | `firepoint_eo`: S3 FRP (`frp.py`), S2 active fire and dNBR (`s2burn.py`), S1 PWTT (`pwtt.py`, `change.py`), fusion and ranking (`fusion.py`, `screen.py`), placebo control | Two real 2026 cases (identities withheld, see below). Case A: #1 candidate seen by S3+S2+S1, confidence 0.958, 2 S3 hotspots of 22-24 MW, 82 S2 active-fire pixels. Case B: S1 only, confidence 0.22. `tests/` 52 tests, no network | **done** on real data. Confidences are heuristic, not calibrated. On both cases the S1 placebo produced more zones than the real event (ratio 0.30-0.32), so S1 alone is down-weighted to 0.5 automatically |
-| Obstructed access routes around designated sites (satellite side) | `roads.py`, `access.py` (OSM access routes per site, Dijkstra, SURE-PATH detour), `s2roads.py` (10 m road-surface change), `s1roads.py` (PWTT z on road pixels), camera tasks; ground `GET /api/v1/camera-tasks`, web «Camera task» section | Real Case A run 29.11 (commit `4a35580`): 3 sites, 12 routes, 307 corridor segments: 189 no indication, 116 possible, 2 likely obstruction; 118 camera tasks; 19.5 PU. Tests: `tests/test_roads.py`, `ground/tests/test_camera_tasks.py` | **partly**. Both road layers failed their own placebo on Case A (S2 roads real/placebo 0.21, S1 roads 0.42), so the 118 tasks are triage, not findings. No published method detects a single blocked road from Sentinel-1/2 at 10 m; the output is labelled `unverified_satellite_indication` and the operator grades passability after the camera looks. The Pi does not yet consume the task list |
+| Use a Raspberry Pi 5 and the Kurbas-640 | Bench rig: Pi 5 (8 GB) + the Kurbas-640 from the Fire Point kit, `edge/deploy/` (systemd unit, MediaMTX, deploy script) | Camera enumerates as USB `5474:ffff`, 640x512; runs live as device `fp-edge-01` | **done**. The USB stream is 8-bit with in-camera AGC: pixel values are not temperatures |
+| Copernicus data establishes geographic context, assesses observable changes or prioritizes areas | `firepoint_eo`: S3 FRP (`frp.py`), S2 active fire and dNBR (`s2burn.py`), S1 PWTT (`pwtt.py`, `change.py`), fusion and ranking (`fusion.py`, `screen.py`), placebo control | `tests/` 52 tests, no network. Runs on real Sentinel data; real event outputs are not published here | **done**. Confidences are heuristic, not calibrated. When the S1 placebo produces about as many zones as the real event, S1 alone is down-weighted to 0.5 automatically |
+| Obstructed access routes around designated sites (satellite side) | `roads.py`, `access.py` (OSM access routes per site, Dijkstra, SURE-PATH detour), `s2roads.py` (10 m road-surface change), `s1roads.py` (PWTT z on road pixels), camera tasks; ground `GET /api/v1/camera-tasks`, web «Camera task» section | Tests: `tests/test_roads.py`, `ground/tests/test_camera_tasks.py` | **partly**. Both road layers run their own placebo control and are down-weighted when they fail it, so camera tasks are triage, not findings. No published method detects a single blocked road from Sentinel-1/2 at 10 m; the output is labelled `unverified_satellite_indication` and the operator grades passability after the camera looks. The Pi does not yet consume the task list |
 | Galileo/EGNOS for positioning where equipment allows | Every evidence item carries `position_source` and an uncertainty radius; the edge accepts `gnss` and `galileo-osnma` sources (`edge/src/firepoint_edge/config.py`) | Bench rig reports `fixed-site`, ±100-150 m, entered by the operator | **not proven** (optional in the spec). No GNSS receiver on the rig; positions are labelled entered/fixed-site, which the spec allows |
 | Process live or recorded thermal imagery onboard to flag potential anomalies | `edge/src/firepoint_edge/detector.py`, `tracker.py`, `node.py`: AGC compensation on background pixels, hotspot and warm-mover detection, camera-motion pause, imprint and reflection suppression | Live on the Pi: ~10 fps, 15-18 ms p50 per frame, heartbeat p95 19 ms. Edge suite on main: 192 tests | **partly**. Works live, but the live baseline on a static street scene was ~5-6 alerts/min against a target of ≤ 1-2 per 10 min, and hand-held camera motion was not recognised (see Evaluation). The rework that fixes this is on branches, measured on replay, not yet merged or measured on the Pi |
 | Flag obstacles for operator review (thermal side) | Static-object detector inside operator-drawn access corridors (dual background, 30 s alarm, latch until it leaves), branch `feat/edge-access-obstruction`; ground accepts `access_obstruction` evidence and stores the operator's passability grade | Synthetic-scene tests (`test_obstruction*.py`, `test_stability_fixes.py` on the branch) | **simulated**. No recording with a real object placed in a calibrated corridor exists, so no real obstruction accuracy is claimed. Branch not merged into `main`; obstruction latency p95 on a loaded x86 host 23-44 ms against a 10 ms target |
@@ -91,36 +91,37 @@ Status words: **done** (built and shown working on real inputs), **partly** (bui
 ## How to run end to end
 
 Requirements: Docker with Compose, Python 3.13 with `uv`, a Raspberry Pi 5 with Raspberry Pi OS for the edge.
-Credentials never go into the repo; CDSE keys live in `~/.config/cdse/*.env` (see `firepoint/README.md`).
+Credentials never go into the repo; CDSE keys live in `~/.config/cdse/*.env` (see `docs/satellite-screening.md`).
 
 All commands run from the repository root, so the default `data/firepoint/` paths resolve.
 
 ```sh
 # 1. Ground station and console
-cp firepoint/ground/.env.example firepoint/ground/.env      # replace every change-me
-docker compose -f firepoint/ground/compose.yaml up -d --build   # console http://localhost:8080, Grafana :3000
-firepoint/ground/deploy/basemap/fetch_assets.sh              # once, needs internet; afterwards the map is offline
+cp ground/.env.example ground/.env      # replace every change-me
+docker compose -f ground/compose.yaml up -d --build   # console http://localhost:8080, Grafana :3000
+ground/deploy/basemap/fetch_assets.sh              # once, needs internet; afterwards the map is offline
 
 # 2. Satellite screening, offline replay from the cached Sentinel downloads (no network, no CDSE account)
-uv venv --python 3.13 firepoint/.venv && uv pip install --python firepoint/.venv/bin/python -e './firepoint[dev]'
-firepoint/.venv/bin/firepoint-eo --offline screen <case-config>.toml    # reads data/firepoint/cache
-firepoint/ground/.venv/bin/firepoint-ground import-screen data/firepoint/screen/<run> --api http://localhost:8080 --token <operator>
-firepoint/ground/.venv/bin/firepoint-ground import-sites firepoint/configs/designated-sites-demo.geojson --api http://localhost:8080 --token <operator>
+uv venv --python 3.13 .venv && uv pip install --python .venv/bin/python -e '.[dev]'
+uv venv --python 3.13 ground/.venv && uv pip install --python ground/.venv/bin/python -e . -e './ground[dev]'
+.venv/bin/firepoint-eo --offline screen <case-config>.toml    # reads data/firepoint/cache
+ground/.venv/bin/firepoint-ground import-screen data/firepoint/screen/<run> --api http://localhost:8080 --token <operator>
+ground/.venv/bin/firepoint-ground import-sites configs/designated-sites-demo.geojson --api http://localhost:8080 --token <operator>
 
 # 3. Edge node on the Pi
-docker compose -f firepoint/ground/compose.yaml run --rm -T worker device add fp-edge-01 --label "Pi 5 bench rig"   # token shown once
-./firepoint/edge/deploy/deploy.sh pi@<pi-host>
+docker compose -f ground/compose.yaml run --rm -T worker device add fp-edge-01 --label "Pi 5 bench rig"   # token shown once
+./edge/deploy/deploy.sh pi@<pi-host>
 #   on the Pi: /etc/firepoint-edge/edge.toml  server = "http://<ground-lan-ip>:8080", [site] lat/lon/uncertainty
 #              /etc/firepoint-edge/secrets.env FIREPOINT_EDGE_TOKEN=<token>
 
 # 4. Without the camera: replay a recorded clip through the same detector
-PYTHONPATH=firepoint/src:firepoint/edge/src firepoint/edge/.venv/bin/python -m firepoint_edge.cli replay <clip>.mkv --out annotated.mp4
+PYTHONPATH=src:edge/src edge/.venv/bin/python -m firepoint_edge.cli replay <clip>.mkv --out annotated.mp4
 ```
 
-The public example config `firepoint/configs/example.toml` is synthetic; the real case configs and the 570 MB
-Sentinel cache are shared privately. `make dev` and `make seed` in `firepoint/ground` give a fully synthetic stack
-for UI work. Tests at `4a35580`: `firepoint` 52 passed and `firepoint/edge` 192 passed (rerun 29.11);
-`firepoint/ground` 290 collected, PostGIS-backed ones need the stack; `firepoint/ground/web` via `npm test`
+The example config `configs/example.toml` is synthetic, and the Sentinel cache is not part of the
+repository. `make dev` and `make seed` in `ground` give a fully synthetic stack
+for UI work. Tests on 29.11: screening 52 passed, `edge` 192 passed, `ground` 272 passed with 18 PostGIS-backed tests skipped
+without a database; `ground/web` via `npm test`
 (vitest incl. architecture rules).
 
 ## Evaluation method
@@ -183,8 +184,8 @@ real/placebo ratio is below 2 is down-weighted and says so in each item's ration
 
 | When | What |
 |---|---|
-| Before 27.11 | The team's existing threatmap product (Telegram parsing, alert tracking, alert bot), research notes and environment setup. None of `firepoint/` existed |
-| 27-29.11 (weekend) | All of `firepoint/`: satellite screening incl. road and access layer, edge node, ground station, operator console, offline basemap, Entra ID sign-in, hash-chained audit, live camera relay, evaluation recordings. First commit 28.11 00:11 Kyiv |
+| Before 27.11 | The team's existing threatmap product (Telegram parsing, alert tracking, alert bot), research notes and environment setup. None of this repository existed |
+| 27-29.11 (weekend) | All of this repository: satellite screening incl. road and access layer, edge node, ground station, operator console, offline basemap, Entra ID sign-in, hash-chained audit, live camera relay, evaluation recordings |
 
 ## Team
 

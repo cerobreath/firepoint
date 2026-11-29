@@ -17,7 +17,7 @@ evidence and **no Sentinel re-downloads**.
 
 ```sh
 git pull                                  # code at least as new as git_commit.txt
-cd firepoint/ground && cp .env.example .env   # replace every change-me
+cd ground && cp .env.example .env   # replace every change-me
 deploy/handoff/restore.sh ~/Downloads/firepoint-ground-<stamp>.tar.gz
 open http://localhost:8080
 ```
@@ -35,7 +35,7 @@ sudo systemctl restart firepoint-edge
 ## Make a new snapshot
 
 ```sh
-firepoint/ground/deploy/handoff/export.sh        # -> data/firepoint/handoff/firepoint-ground-<UTC stamp>.tar.gz
+ground/deploy/handoff/export.sh        # -> data/firepoint/handoff/firepoint-ground-<UTC stamp>.tar.gz
 ```
 
 Not included on purpose: `.env` (operator tokens, S3 keys), CDSE credentials (`~/.config/cdse/*.env`), the Pi's

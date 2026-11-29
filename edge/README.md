@@ -204,7 +204,7 @@ Use `[]` truth for a verified negative clip. Tests are synthetic; real-site rate
 ## Install on the Pi
 
 ```sh
-./firepoint/edge/deploy/deploy.sh pi@raspberrypi.local   # rsync code, install unit, start, health check
+./edge/deploy/deploy.sh pi@raspberrypi.local   # rsync code, install unit, start, health check
 ```
 
 - Code: `/opt/firepoint`; config: `/etc/firepoint-edge/edge.toml` (template `deploy/edge.example.toml`);
@@ -334,7 +334,7 @@ Metrics: `firepoint_edge_live_requested_fps`, `firepoint_edge_live_frames_sent_t
 ## Development
 
 ```sh
-cd firepoint/edge
+cd edge
 python3 -m venv .venv
 .venv/bin/python -m pip install -e '.[desktop,dev]'
 .venv/bin/python -m pytest -q

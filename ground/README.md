@@ -14,7 +14,7 @@ firepoint-eo screen ──screens:import──▶            │  crops, runs �
 ## Run
 
 ```bash
-cd firepoint/ground
+cd ground
 cp .env.example .env            # then replace every change-me
 docker compose up -d --build
 open http://localhost:8080      # dashboard; Grafana http://localhost:3000
@@ -33,7 +33,7 @@ is already applied (a branch merged with a lower number); such a file runs after
 Owners: Denys (frontend, `web/`), Andrii (backend, everything else under `ground/`).
 
 ```bash
-cd firepoint/ground
+cd ground
 make dev     # .env with random local secrets + full stack + Vite with HMR in a container
 make seed    # synthetic screen run (8 incidents around Kyiv, S1/S2/S3, 4 sites) through screens:import
 open http://localhost:5173   # edit web/src, the browser updates live; /api and SSE are proxied to Caddy
@@ -55,7 +55,7 @@ The seed data is synthetic, for layout and interaction work only; real runs come
 
 ```bash
 # EO screening run (operator token from FP_OPERATOR_TOKENS)
-.venv/bin/firepoint-ground import-screen ../../data/firepoint/screen/example-site --api http://localhost:8080 --token <op>
+.venv/bin/firepoint-ground import-screen ../data/firepoint/screen/example-site --api http://localhost:8080 --token <op>
 
 # designated delivery and emergency-response sites (DEMO points near the Kyiv bench rig)
 .venv/bin/firepoint-ground import-sites ../configs/designated-sites-demo.geojson --api http://localhost:8080 --token <op>
@@ -78,7 +78,7 @@ challenge requires for intermittent connectivity.
 | `s2-mosaic-2026q3.pmtiles` | JPEG imagery, z5-11 for the oblast, z12-14 for 31.21,50.07,31.91,50.39 (overzoom above) | Copernicus Sentinel-2 L3 quarterly mosaic 2026 Q3 from CDSE, built by `deploy/basemap/build_s2_mosaic.py`. Credit: "Contains modified Copernicus Sentinel data 2026 (Sentinel-2 L3 quarterly mosaic, CDSE)" |
 | `assets/fonts/`, `assets/sprites/v4/` | glyphs and sprites for `@protomaps/basemaps` 5.x | `deploy/basemap/fetch_assets.sh`, pinned `protomaps/basemaps-assets` commit; fonts SIL OFL (`fonts/OFL.txt`), sprites MIT (`sprites/LICENSE.tangrams-icons.md`) |
 
-The directory is `../../data/firepoint/basemap` relative to `firepoint/ground` (outside Git, `data/` holds the
+The directory is `../data/firepoint/basemap` relative to `ground/` (ignored by Git, `data/` holds the
 rasters). Point Caddy elsewhere with `FP_BASEMAP_DIR=/abs/path` in the shell or in `.env` before `docker compose up`.
 
 ```bash

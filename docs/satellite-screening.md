@@ -46,7 +46,6 @@ flowchart LR
 ## Install
 
 ```sh
-cd firepoint
 uv venv --python 3.13 .venv
 uv pip install --python .venv/bin/python -e '.[dev]'
 ```
