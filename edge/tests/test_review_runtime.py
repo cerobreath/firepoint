@@ -218,6 +218,8 @@ def test_detector_resets_all_size_dependent_state():
 
 def test_resolution_change_clears_tracks_regions_and_pending_decisions(tmp_path):
     node = EdgeNode(EdgeConfig("test", "none", SiteConfig(0, 0), data_dir=tmp_path))
+    node.det.p = dataclasses.replace(node.det.p, scene_baseline_frames=0)
+    node.cfg = dataclasses.replace(node.cfg, detector=node.det.p)
     rng = np.random.default_rng(101)
     try:
         for i in range(50):

@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+
+import numpy as np
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS evidence (
@@ -18,6 +21,7 @@ CREATE TABLE IF NOT EXISTS evidence (
   dead_letter_at TEXT
 );
 CREATE INDEX IF NOT EXISTS evidence_unsynced ON evidence(synced_at) WHERE synced_at IS NULL;
+CREATE TABLE IF NOT EXISTS node_status (key TEXT PRIMARY KEY, payload TEXT NOT NULL);
 """
 
 
@@ -30,6 +34,10 @@ class Outbox:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
+        self._db.execute(
+            "CREATE TABLE IF NOT EXISTS corridor_reference "
+            "(corridor_id TEXT PRIMARY KEY, polygon TEXT NOT NULL, image BLOB NOT NULL, valid INTEGER NOT NULL DEFAULT 1)"
+        )
         columns = {row[1] for row in self._db.execute("PRAGMA table_info(evidence)")}
         if "dead_letter_at" not in columns:
             self._db.execute("ALTER TABLE evidence ADD COLUMN dead_letter_at TEXT")
@@ -42,6 +50,53 @@ class Outbox:
                 (payload["evidence_id"], datetime.now(UTC).isoformat(), json.dumps(payload), crop_path),
             )
             return cur.rowcount == 1
+
+    def contains(self, evidence_id: str) -> bool:
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM evidence WHERE evidence_id=?", (evidence_id,)).fetchone() is not None
+
+    def note_monitoring_reset(self, note: dict) -> int:
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO node_status(key, payload) VALUES ('monitoring_reset', ?)", (json.dumps(note),))
+            rows = self._db.execute(
+                "SELECT evidence_id, payload FROM evidence WHERE synced_at IS NULL AND dead_letter_at IS NULL ORDER BY created_at DESC LIMIT 1"
+            ).fetchall()
+            updates = []
+            for evidence_id, raw in rows:
+                payload = json.loads(raw)
+                payload.setdefault("attrs", {})["monitoring_reset"] = note
+                updates.append((json.dumps(payload), evidence_id))
+            self._db.executemany("UPDATE evidence SET payload=? WHERE evidence_id=? AND synced_at IS NULL", updates)
+            return len(updates)
+
+    def monitoring_reset(self) -> dict:
+        with self._lock:
+            row = self._db.execute("SELECT payload FROM node_status WHERE key='monitoring_reset'").fetchone()
+        return json.loads(row[0]) if row else {"count": 0}
+
+    def save_corridor_reference(self, corridor_id: str, polygon: tuple, frame: np.ndarray) -> None:
+        image = io.BytesIO()
+        np.save(image, frame, allow_pickle=False)
+        with self._lock:
+            self._db.execute(
+                "INSERT OR REPLACE INTO corridor_reference (corridor_id, polygon, image) VALUES (?,?,?)",
+                (corridor_id, json.dumps(polygon), image.getvalue()),
+            )
+            row = self._db.execute("SELECT payload FROM node_status WHERE key='monitoring_reset'").fetchone()
+            if row:
+                note = json.loads(row[0])
+                note["requires_recommissioning"] = False
+                note["recommissioned_at"] = datetime.now(UTC).isoformat()
+                self._db.execute("UPDATE node_status SET payload=? WHERE key='monitoring_reset'", (json.dumps(note),))
+
+    def invalidate_corridor_references(self) -> None:
+        with self._lock:
+            self._db.execute("UPDATE corridor_reference SET valid=0")
+
+    def corridor_references(self) -> dict:
+        with self._lock:
+            rows = self._db.execute("SELECT corridor_id, polygon, image FROM corridor_reference WHERE valid=1").fetchall()
+        return {key: (tuple(map(tuple, json.loads(polygon))), np.load(io.BytesIO(image), allow_pickle=False)) for key, polygon, image in rows}
 
     def pending(self, limit: int = 50) -> list[tuple[str, dict, str | None]]:
         with self._lock:

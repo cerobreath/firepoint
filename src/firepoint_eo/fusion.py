@@ -10,7 +10,7 @@ from shapely.geometry import Point, mapping, shape
 from shapely.ops import unary_union
 
 from .access import access_boost, access_rationale, site_task
-from .contract import Evidence, InspectionCandidate, stable_id
+from .contract import Evidence, EvidenceKind, InspectionCandidate, stable_id
 from .geo import reproject
 from .sites import Site
 
@@ -48,6 +48,38 @@ def _utm_epsg(lon: float, lat: float) -> int:
 def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: FusionParams = FusionParams()) -> list[InspectionCandidate]:
     if not evidence:
         return []
+    obstructions = [e for e in evidence if e.kind == EvidenceKind.ACCESS_OBSTRUCTION]
+    if obstructions:
+        candidates = fuse([e for e in evidence if e.kind != EvidenceKind.ACCESS_OBSTRUCTION], sites, params)
+        fire_candidates = list(candidates)
+        for event in sorted(obstructions, key=lambda e: e.evidence_id):
+            epsg = _utm_epsg(*event.centroid)
+            location = reproject(shape(event.geometry), 4326, epsg)
+            nearest = min(fire_candidates, key=lambda c: location.distance(reproject(shape(c.geometry), 4326, epsg)), default=None)
+            if nearest is not None and location.distance(reproject(shape(nearest.geometry), 4326, epsg)) <= event.position_uncertainty_m:
+                nearest.evidence = sorted([*nearest.evidence, event], key=lambda e: (e.observed_at, e.evidence_id))
+                nearest.sensors = sorted({*nearest.sensors, str(event.sensor)})
+                continue
+            candidates.append(
+                InspectionCandidate(
+                    candidate_id=stable_id(event.evidence_id),
+                    centroid=event.centroid,
+                    geometry=event.geometry,
+                    position_uncertainty_m=event.position_uncertainty_m,
+                    score=0.0,
+                    confidence=0.0,
+                    rank=0,
+                    sensors=[str(event.sensor)],
+                    first_observed=event.observed_at,
+                    last_observed=event.observed_at,
+                    evidence=[event],
+                    nearest_site=None,
+                    rationale=["access obstruction; no fire confidence"],
+                )
+            )
+        for rank, candidate in enumerate(candidates, 1):
+            candidate.rank = rank
+        return candidates
     lon0 = sum(e.centroid[0] for e in evidence) / len(evidence)
     lat0 = sum(e.centroid[1] for e in evidence) / len(evidence)
     epsg = _utm_epsg(lon0, lat0)
@@ -91,6 +123,8 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
         ev = sorted((evidence[i] for i in members), key=lambda e: (e.observed_at, e.evidence_id))
         per_sensor: dict[str, float] = {}
         for e in ev:
+            if e.kind == EvidenceKind.ACCESS_OBSTRUCTION:
+                continue
             per_sensor[str(e.sensor)] = max(per_sensor.get(str(e.sensor), 0.0), e.confidence)
         conf = 1.0 - math.prod(1.0 - c for c in per_sensor.values())
 
@@ -118,7 +152,7 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
         access_factor, access, task = access_boost(ev, params.access_gain)
         if access:
             rationale.append(access_rationale(access))
-        area = sum(e.area_m2 or 0.0 for e in ev)
+        area = sum(e.area_m2 or 0.0 for e in ev if e.kind != EvidenceKind.ACCESS_OBSTRUCTION)
         size = 1.0 + math.log1p(area / 1000.0) / 5.0
         raw = conf * (1.0 + params.site_gain * boost) * size * access_factor
         lon, lat = inv(c.x, c.y)
@@ -131,7 +165,7 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
                 score=raw,
                 confidence=round(conf, 3),
                 rank=0,
-                sensors=sorted(per_sensor),
+                sensors=sorted({str(e.sensor) for e in ev}),
                 first_observed=ev[0].observed_at,
                 last_observed=ev[-1].observed_at,
                 evidence=ev,

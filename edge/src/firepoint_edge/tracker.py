@@ -52,6 +52,7 @@ class Observation(NamedTuple):
     cx: float
     cy: float
     peak_z: float
+    area: int = 0
 
 
 @dataclass
@@ -73,6 +74,8 @@ class Track:
     hist: deque[Observation] = field(default_factory=lambda: deque(maxlen=120))
     revived: int = 0
     parents: tuple[int, ...] = ()
+    scene_baseline: bool = False
+    motion_frac: float = 0.0
 
     @property
     def duration_s(self) -> float:
@@ -131,8 +134,21 @@ class Tracker:
                 continue
             tid = next(self._ids)
             parents = tuple(p.track_id for p in lost_this_frame if overlap_of_smaller(p.bbox, b.bbox) >= self.p.parent_overlap)
-            tr = Track(tid, b.bbox, b.label, t, t, peak_z=b.peak_z, peak_bbox=b.bbox, peak_t=t, labels={b.label: 1}, parents=parents)
-            tr.hist = deque([Observation(t, b.mean_z, *centre(b.bbox), b.peak_z)], maxlen=self.p.history)
+            tr = Track(
+                tid,
+                b.bbox,
+                b.label,
+                t,
+                t,
+                peak_z=b.peak_z,
+                peak_bbox=b.bbox,
+                peak_t=t,
+                labels={b.label: 1},
+                parents=parents,
+                scene_baseline=b.scene_baseline,
+                motion_frac=b.motion_frac,
+            )
+            tr.hist = deque([Observation(t, b.mean_z, *centre(b.bbox), b.peak_z, b.w * b.h)], maxlen=self.p.history)
             self.tracks[tid] = tr
 
         confirmed, ended = [], []
@@ -156,6 +172,12 @@ class Tracker:
             tr.bbox = shift_box(tr.bbox, dx, dy)
             tr.peak_bbox = shift_box(tr.peak_bbox, dx, dy)
             tr.hist = deque((h._replace(cx=h.cx + dx, cy=h.cy + dy) for h in tr.hist), maxlen=tr.hist.maxlen)
+
+    def forget_positions(self) -> None:
+        for tr in [*self.tracks.values(), *self._ended]:
+            if tr.hist:
+                last = tr.hist[-1]
+                tr.hist = deque((h._replace(cx=last.cx, cy=last.cy) for h in tr.hist), maxlen=tr.hist.maxlen)
 
     def is_revivable(self, track_id: int) -> bool:
         return any(tr.track_id == track_id for tr in self._ended)
@@ -183,11 +205,13 @@ class Tracker:
 
     def _hit(self, tr: Track, b: Blob, t: float) -> None:
         tr.bbox, tr.last_t = b.bbox, t
+        tr.scene_baseline = b.scene_baseline
+        tr.motion_frac = b.motion_frac
         tr.hits += 1
         tr.age += 1
         tr.misses = 0
         tr.labels[b.label] = tr.labels.get(b.label, 0) + 1
         tr.label = max(tr.labels, key=tr.labels.get)
-        tr.hist.append(Observation(t, b.mean_z, *centre(b.bbox), b.peak_z))
+        tr.hist.append(Observation(t, b.mean_z, *centre(b.bbox), b.peak_z, b.w * b.h))
         if b.peak_z > tr.peak_z:
             tr.peak_z, tr.peak_bbox, tr.peak_t = b.peak_z, b.bbox, t

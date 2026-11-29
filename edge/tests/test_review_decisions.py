@@ -1,4 +1,5 @@
 from collections import deque
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import cv2
@@ -154,6 +155,8 @@ def test_track_ids_are_not_reused_after_view_reset(tmp_path):
 
 def test_sustained_static_growth_bypasses_image_and_ground_cooldowns(tmp_path, monkeypatch):
     node = EdgeNode(EdgeConfig("test", "none", SiteConfig(0, 0), data_dir=tmp_path))
+    node.det.p = replace(node.det.p, scene_baseline_frames=0)
+    node.cfg = replace(node.cfg, detector=node.det.p)
     p = Placement({"type": "Point", "coordinates": [0, 0]}, (0, 0), 5, "drone-projected", True)
     monkeypatch.setattr(node.locator, "place", lambda *a: p)
     frame = np.zeros((H, W), np.uint8)

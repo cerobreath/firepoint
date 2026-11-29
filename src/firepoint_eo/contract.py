@@ -22,6 +22,7 @@ class EvidenceKind(StrEnum):
     FRP_HOTSPOT = "frp_hotspot"
     ROAD_SURFACE_CHANGE = "road_surface_change"
     THERMAL_ANOMALY = "thermal_anomaly"
+    ACCESS_OBSTRUCTION = "access_obstruction"
 
 
 class ReviewStatus(StrEnum):
