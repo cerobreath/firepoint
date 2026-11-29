@@ -1,12 +1,8 @@
 import { Button } from "@/components/ui/button"
 import { useCandidate } from "@/lib/api/candidates/get-candidate"
 
-import type { Arrival } from "../utils/detection-banner-policy"
-import {
-  aggregateLabel,
-  detectionTitle,
-  formatSensorList,
-} from "../utils/notification-format"
+import { type Arrival, bestRanked } from "../utils/detection-banner-policy"
+import { detectionTitle, formatSensorList } from "../utils/notification-format"
 
 import { BannerFrame, PendingGlyph } from "./banner-frame"
 
@@ -49,7 +45,8 @@ export function DetectionBanner({
   onShow,
   onClose,
 }: DetectionBannerProps) {
-  const [first] = arrivals
+  const best = bestRanked(arrivals) ?? arrivals[0]
+  const more = arrivals.length - 1
   return (
     <BannerFrame
       label="New high-priority detection"
@@ -67,11 +64,10 @@ export function DetectionBanner({
         </Button>
       }
     >
-      {arrivals.length === 1 ? (
-        <SingleDetection arrival={first} />
-      ) : (
-        <span className="whitespace-nowrap">
-          {aggregateLabel(arrivals.length)}
+      <SingleDetection arrival={best} />
+      {more > 0 && (
+        <span className="shrink-0 whitespace-nowrap text-text-2">
+          +{more} more
         </span>
       )}
       <Button variant="ghost" onClick={onShow} className={TEXT_BUTTON_CLASS}>

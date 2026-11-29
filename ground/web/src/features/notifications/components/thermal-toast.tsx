@@ -2,19 +2,15 @@ import { Button } from "@/components/ui/button"
 import type { GroundCrop } from "@/utils/ground-evidence"
 
 import { useThermalEvidence } from "../hooks/use-thermal-evidence"
+import type { ThermalNotice } from "../stores/notification-center"
 import {
   formatClockMinutes,
+  hitsLabel,
   THERMAL_FALLBACK_LABEL,
   thermalSummary,
 } from "../utils/notification-format"
 
 import { ThermalThumbnail } from "./thermal-thumbnail"
-
-export type ThermalNotice = {
-  evidenceId: string
-  device: string
-  receivedAt: number
-}
 
 export type CropOpenHandler = (crop: GroundCrop, trigger: HTMLElement) => void
 
@@ -30,7 +26,7 @@ export function ThermalToast({
   onOpenCrop,
 }: ThermalToastProps) {
   const { evidence, loading, onCropExpired } = useThermalEvidence(
-    notice.evidenceId
+    notice.lastEvidenceId
   )
   const summary = evidence
     ? thermalSummary(evidence)
@@ -54,7 +50,8 @@ export function ThermalToast({
           </span>
         )}
         <span className="truncate text-[13px] leading-4 text-text-2">
-          {notice.device} · {formatClockMinutes(notice.receivedAt)}
+          {notice.device} · {hitsLabel(notice.count)} ·{" "}
+          {formatClockMinutes(notice.at)}
         </span>
       </div>
       <Button

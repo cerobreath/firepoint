@@ -22,7 +22,7 @@ from firepoint_ground.schemas import Heartbeat
 ADMIN_DSN = os.environ.get("FP_TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not ADMIN_DSN, reason="set FP_TEST_DATABASE_URL to a throwaway PostGIS server to run database tests")
 
-LON, LAT = 30.677, 49.742
+LON, LAT = 30.6771, 49.7425
 BEAT = {
     "device_id": "fp-edge-01",
     "version": "0.1.0",

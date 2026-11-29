@@ -89,7 +89,9 @@ describe("map workspace golden path (queue-panel, queue-header, queue-tabs, queu
     ).toBeInTheDocument()
     await waitFor(
       async () =>
-        expect((await rows())[0]).not.toHaveTextContent("Energy site A (synthetic)"),
+        expect((await rows())[0]).not.toHaveTextContent(
+          "Energy site A (synthetic)"
+        ),
       { timeout: 4000 }
     )
     expect(rankOf(router)).toBe(SITE_A)
@@ -241,7 +243,7 @@ describe("queue search and states", () => {
 })
 
 describe("situation map (situation-map, map-layer-control, map-legend, map-marker, map-status-bar, map-zoom-rail)", () => {
-  it("fits the detections, merges Site D and selects from a marker", async () => {
+  it("fits the detections, merges site D and selects from a marker", async () => {
     const { router } = renderApp()
     expect(await screen.findByLabelText("Situation map")).toBeInTheDocument()
     await waitFor(() =>

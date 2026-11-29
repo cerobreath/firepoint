@@ -20,7 +20,7 @@ BEAT = {
     "active_tracks": 2,
     "last_frame_age_s": 0.1,
     "sync_online": True,
-    "site": {"lat": 49.742, "lon": 30.677, "uncertainty_m": 150.0, "source": "fixed-site"},
+    "site": {"lat": 49.7425, "lon": 30.6771, "uncertainty_m": 150.0, "source": "fixed-site"},
     "platform": "fixed",
     "suppressed": {"repeats": 3, "residual_heat": 1, "reflection": 0, "weak": 4, "ground_repeats": 0},
 }

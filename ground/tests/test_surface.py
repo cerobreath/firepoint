@@ -6,7 +6,7 @@ import pytest
 from firepoint_eo.contract import Evidence, EvidenceKind, Sensor
 from firepoint_ground.surface import SurfaceParams, compute, evidence_mass
 
-LON, LAT = 30.677, 49.742
+LON, LAT = 30.6771, 49.7425
 
 
 def ev(sensor=Sensor.THERMAL_GROUND, conf=0.8, unc=150.0, lon=LON, lat=LAT, t="2026-11-28T00:00:00Z", geom=None):

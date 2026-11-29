@@ -40,7 +40,7 @@ INCIDENTS = (
 SITES = (
     ("Energy site A (synthetic)", "energy", 1.0, 30.6889, 49.7415),
     ("Energy site B (synthetic)", "energy", 1.0, 31.6026, 50.2173),
-    ("Transport site C (synthetic)", "military", 0.8, 30.2264, 49.5392),
+    ("Transport site C (synthetic)", "transport", 0.8, 30.2264, 49.5392),
     ("Transport site D (synthetic)", "transport", 0.7, 31.5444, 50.4463),
 )
 

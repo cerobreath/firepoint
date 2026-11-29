@@ -8,7 +8,7 @@ evidence and **no Sentinel re-downloads**.
 | `firepoint.pgdump` | `pg_dump -Fc` of the `firepoint` database (evidence, candidates, reviews, audit, surface, imports). Device token hashes and the event outbox are excluded |
 | `devices.sanitized.csv` | device rows with the token hash replaced and `revoked_at` set: re-issue tokens after restore |
 | `s3.tar` | every object of the S3 bucket (thermal crops, screen artefacts, manifests), keys and content types kept |
-| `inputs/cache/` | content-addressed CDSE cache: every Sentinel-1/2/3 request already made. `firepoint-eo --offline ...` replays the Site A and Site B screenings with no network and no CDSE account |
+| `inputs/cache/` | content-addressed CDSE cache: every Sentinel-1/2/3 request already made. `firepoint-eo --offline ...` replays the validated case screenings (configs in the gitignored `configs/cases/`) with no network and no CDSE account |
 | `inputs/screen/`, `inputs/runs/` | screen outputs (`candidates.geojson`, manifests, per-sensor artefacts) and run images |
 | `inputs/thermal/` | recorded thermal clips for `firepoint-edge replay` (they show people indoors: keep them out of Git and public channels) |
 | `db_counts.json`, `git_commit.txt`, `SHA256SUMS` | what the snapshot should contain, the code it was made with, integrity check |

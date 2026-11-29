@@ -118,6 +118,9 @@ const evidenceOf = (c: RawCandidate): Evidence[] =>
 
 const SENSOR_WORDS = ["", "One sensor", "Two sensors", "Three sensors"]
 
+const capitalizeKind = (kind: string | null) =>
+  kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : "Designated"
+
 const rationaleOf = (c: RawCandidate) => [
   c.sensors.length > 1
     ? `${SENSOR_WORDS[c.sensors.length]} agree in time and place.`
@@ -125,7 +128,7 @@ const rationaleOf = (c: RawCandidate) => [
   ...(c.site && c.siteDist !== null
     ? [
         c.siteDist < 1
-          ? `${c.siteKind === "energy" ? "Energy" : "Strategic"} site at the detection point.`
+          ? `${capitalizeKind(c.siteKind)} site at the detection point.`
           : `${Math.round(c.siteDist)} m from ${c.site}.`,
       ]
     : []),

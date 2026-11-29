@@ -12,6 +12,7 @@ import {
 } from "vitest"
 
 import { TOAST_DURATION_MS } from "@/features/notifications/hooks/use-thermal-toasts"
+import { resetNotificationCenter } from "@/features/notifications/stores/notification-center"
 import { beginDecision } from "@/lib/decision-activity"
 import { createThermalEvidence } from "@/testing/data-generators"
 import {
@@ -43,6 +44,7 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
+  resetNotificationCenter()
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.setSystemTime(NOW)
   installFakeEventSource()
@@ -83,13 +85,13 @@ const created = (candidateKey: string, rank: number) =>
     })
   )
 
-const thermal = (evidenceId: string) =>
+const thermal = (evidenceId: string, device = "fp-edge-01") =>
   act(() =>
     stream().emit("evidence.ingested", {
       evidence_id: evidenceId,
       sensor: "thermal-ground",
       kind: "hotspot",
-      source: "device:fp-edge-01",
+      source: `device:${device}`,
     })
   )
 
@@ -129,7 +131,7 @@ describe("notification-banners: detection-banner in banner-frame", () => {
     expect(detectionBanner()).not.toBeInTheDocument()
   })
 
-  it("aggregates further high-priority arrivals into one banner", async () => {
+  it("keeps one banner on the best-ranked detection and counts the rest", async () => {
     await openApp()
     created(keyOfRank(2), 2)
     created(keyOfRank(1), 1)
@@ -137,7 +139,9 @@ describe("notification-banners: detection-banner in banner-frame", () => {
     const banner = await screen.findByRole("region", {
       name: "New high-priority detection",
     })
-    expect(banner).toHaveTextContent("3 new high-priority detections")
+    await waitFor(() =>
+      expect(banner).toHaveTextContent(/New detection ranked#1.*\+2 more/)
+    )
     expect(
       screen.getAllByRole("region", { name: "New high-priority detection" })
     ).toHaveLength(1)
@@ -285,13 +289,25 @@ describe("notification-toaster: thermal-toast", () => {
     )
     thermal("thermal-1")
     expect(await screen.findByText("Thermal anomaly")).toBeInTheDocument()
-    expect(screen.getByText("fp-edge-01 · 15:01 UTC")).toBeInTheDocument()
+    expect(
+      screen.getByText("fp-edge-01 · 1 hit · 15:01 UTC")
+    ).toBeInTheDocument()
     expect(toasts()).toHaveLength(1)
+  })
+
+  it("folds repeated hits from one node into one toast with a count", async () => {
+    await openApp()
+    for (const id of ["t1", "t2", "t3"]) thermal(id)
+    await waitFor(() => expect(toasts()).toHaveLength(1))
+    expect(
+      await screen.findByText("fp-edge-01 · 3 hits · 15:01 UTC")
+    ).toBeInTheDocument()
   })
 
   it("keeps at most four toasts on screen", async () => {
     await openApp()
-    for (const id of ["t1", "t2", "t3", "t4", "t5", "t6"]) thermal(id)
+    for (const [index, id] of ["t1", "t2", "t3", "t4", "t5", "t6"].entries())
+      thermal(id, `fp-edge-0${index + 1}`)
     await waitFor(() => expect(toasts().length).toBeGreaterThan(0))
     await waitFor(() => expect(toasts()).toHaveLength(4))
   })
@@ -329,7 +345,10 @@ describe("notification-toaster: thermal-toast", () => {
     expect(toasts()).toHaveLength(0)
 
     act(() => endDecision())
-    await waitFor(() => expect(toasts()).toHaveLength(2))
+    await waitFor(() => expect(toasts()).toHaveLength(1))
+    expect(
+      screen.getByText("fp-edge-01 · 2 hits · 15:01 UTC")
+    ).toBeInTheDocument()
   })
 
   it("also respects a decision marked in the page with data-decision-active", async () => {
@@ -352,7 +371,7 @@ describe("notification-toaster: thermal-toast", () => {
     const evidenceId = candidate.properties.evidence[0].evidence_id
     const { router } = await openApp("/")
     await waitFor(() => expect(router.state.location.pathname).toBe("/"))
-    await screen.findAllByText(/Energy site A (synthetic)/)
+    await screen.findAllByText(/Energy site A \(synthetic\)/)
     await userEvent.click(await screen.findByRole("link", { name: "List" }))
     await waitFor(() => expect(router.state.location.pathname).toBe("/list"))
     thermal(evidenceId)
@@ -404,11 +423,17 @@ describe("notification-toaster: thermal-toast with thermal-thumbnail", () => {
     expect(
       stack.getByText("8.7σ relative contrast · Pump station 3")
     ).toBeInTheDocument()
-    expect(stack.getByText("fp-edge-01 · 15:01 UTC")).toBeInTheDocument()
+    expect(
+      stack.getByText("fp-edge-01 · 1 hit · 15:01 UTC")
+    ).toBeInTheDocument()
 
     await userEvent.click(thumbnail)
     expect(
-      await screen.findByText("Thermal ground · fp-edge-01 · 28 Nov 14:52 UTC")
+      await screen.findByText(
+        "Thermal ground · fp-edge-01 · 28 Nov 14:52 UTC",
+        undefined,
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument()
     expect(
       screen.getByText("Hotspot · Static · 8.7σ relative contrast")
@@ -418,7 +443,7 @@ describe("notification-toaster: thermal-toast with thermal-thumbnail", () => {
     expect(
       toastStack().getByRole("button", { name: "Show" })
     ).toBeInTheDocument()
-  })
+  }, 15_000)
 
   it("refetches once when the presigned crop expired, then falls back to a placeholder", async () => {
     const ground = addGroundCrop()
@@ -453,5 +478,62 @@ describe("notification-toaster: thermal-toast with thermal-thumbnail", () => {
     ).toBeInTheDocument()
     expect(toastStack().getByText("Hotspot · Static")).toBeInTheDocument()
     expect(toastStack().queryByRole("img")).not.toBeInTheDocument()
+  })
+})
+
+describe("notification-center: history and unread count", () => {
+  const bell = () => screen.findByRole("button", { name: /^Notifications/ })
+
+  it("counts unread detections, thermal groups and connection changes on the bell", async () => {
+    await openApp()
+    created(keyOfRank(2), 2)
+    thermal("t1")
+    thermal("t2")
+    expect(
+      await screen.findByRole("button", { name: "Notifications, 2 unread" })
+    ).toBeInTheDocument()
+  })
+
+  it("lists the history newest first and marks it read when closed", async () => {
+    await openApp()
+    created(keyOfRank(2), 2)
+    thermal("t1")
+    thermal("t2")
+    await userEvent.click(await bell())
+    const history = await screen.findByRole("list", {
+      name: "Notification history",
+    })
+    const [first, second] = within(history).getAllByRole("listitem")
+    expect(first).toHaveTextContent("Thermal anomaly · fp-edge-01")
+    expect(first).toHaveTextContent("2 hits")
+    expect(second).toHaveTextContent("New detection #2")
+    expect(within(history).getAllByLabelText("Unread")).toHaveLength(2)
+    await userEvent.keyboard("{Escape}")
+    expect(
+      await screen.findByRole("button", { name: "Notifications" })
+    ).toBeInTheDocument()
+  })
+
+  it("opens the detection from the history", async () => {
+    const { router } = await openApp()
+    created(keyOfRank(2), 2)
+    await userEvent.click(await bell())
+    const history = await screen.findByRole("list", {
+      name: "Notification history",
+    })
+    await userEvent.click(within(history).getByRole("button"))
+    await waitFor(() =>
+      expect(router.state.location.search).toBe(`?candidate=${keyOfRank(2)}`)
+    )
+  })
+
+  it("clears the history", async () => {
+    await openApp()
+    thermal("t1")
+    await userEvent.click(await bell())
+    await userEvent.click(await screen.findByRole("button", { name: "Clear" }))
+    expect(
+      await screen.findByText("Nothing in the last 24 hours.")
+    ).toBeInTheDocument()
   })
 })

@@ -7,7 +7,7 @@ import {
   formatMgrs,
 } from "../coordinates"
 
-const SITE_A = { lon: 30.687317, lat: 49.741201 }
+const SITE_A = { lon: 30.6873, lat: 49.7412 }
 
 describe("coordinate formatting", () => {
   it("formats decimal degrees with 4 decimals, latitude first", () => {
@@ -26,7 +26,7 @@ describe("coordinate formatting", () => {
   })
 
   it("formats MGRS with grouped digits", () => {
-    expect(formatMgrs(SITE_A.lon, SITE_A.lat)).toBe("36U UA 33376 12423")
+    expect(formatMgrs(SITE_A.lon, SITE_A.lat)).toBe("36U UA 33374 12423")
   })
 
   it("switches by format", () => {
@@ -34,8 +34,6 @@ describe("coordinate formatting", () => {
       "49.7412, 30.6873"
     )
     expect(formatCoordinate("DMS", SITE_A.lon, SITE_A.lat)).toContain("N")
-    expect(formatCoordinate("MGRS", SITE_A.lon, SITE_A.lat)).toMatch(
-      /^36U UB/
-    )
+    expect(formatCoordinate("MGRS", SITE_A.lon, SITE_A.lat)).toMatch(/^36U UA/)
   })
 })

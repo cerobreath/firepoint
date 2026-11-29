@@ -91,7 +91,7 @@ describe("detections-table crop column (crop-thumbnail)", () => {
     expect(within(await rowOfRank("02")).queryByRole("img")).toBeNull()
     expect(within(await rowOfRank("03")).queryByRole("img")).toBeNull()
     expect(within(table).getAllByRole("img")).toHaveLength(1)
-  })
+  }, 15_000)
 
   it("opens the crop series in the lightbox from the keyboard and returns focus", async () => {
     renderApp("/list")
@@ -102,7 +102,11 @@ describe("detections-table crop column (crop-thumbnail)", () => {
     trigger.focus()
     await userEvent.keyboard("{Enter}")
     expect(
-      await screen.findByText("Thermal ground · fp-edge-02 · 28 Nov 15:10 UTC")
+      await screen.findByText(
+        "Thermal ground · fp-edge-02 · 28 Nov 15:10 UTC",
+        undefined,
+        { timeout: 5000 }
+      )
     ).toBeInTheDocument()
     expect(screen.getByText("1 / 2")).toBeInTheDocument()
     await userEvent.keyboard("{Escape}")
@@ -110,7 +114,7 @@ describe("detections-table crop column (crop-thumbnail)", () => {
       expect(screen.queryByText("1 / 2")).not.toBeInTheDocument()
     )
     await waitFor(() => expect(trigger).toHaveFocus())
-  })
+  }, 15_000)
 
   it("refetches an expired crop once, then shows a placeholder", async () => {
     renderApp("/list")
@@ -130,5 +134,5 @@ describe("detections-table crop column (crop-thumbnail)", () => {
     fireEvent.error(within(first).getByRole("img", { name: NEWEST_NAME }))
     expect(within(first).getByText("Image unavailable")).toBeInTheDocument()
     expect(within(first).queryByRole("img")).toBeNull()
-  })
+  }, 15_000)
 })

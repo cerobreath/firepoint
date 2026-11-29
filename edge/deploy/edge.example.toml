@@ -10,11 +10,11 @@ alert_cooldown_s = 60
 ignore_zones = []
 
 [site]
-lat = 49.742
-lon = 30.677
+lat = 49.7425
+lon = 30.6771
 uncertainty_m = 150
 source = "fixed-site"
-name = "demo: Site A (simulated site position)"
+name = "demo: Site A (synthetic site position)"
 
 [detector]
 proc_scale = 0.5

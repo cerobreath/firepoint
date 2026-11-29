@@ -1,0 +1,24 @@
+name = "example-site"
+
+[aoi]
+bbox = [30.660, 49.725, 30.715, 49.758]
+
+[event]
+time = "2026-08-15T06:00:00Z"
+
+[output]
+dir = "data/firepoint/screen/example-site"
+
+[sites]
+osm = true
+
+[s1]
+method = "pwtt"
+before_days = 90
+
+[s3]
+hours_before = 24
+days_after = 7
+
+[validation]
+placebo_days = 30
