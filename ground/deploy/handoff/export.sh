@@ -51,7 +51,7 @@ for d in cache screen runs thermal; do
   [ -d "$ROOT/data/firepoint/$d" ] && cp -R "$ROOT/data/firepoint/$d" "$OUT/inputs/"
 done
 
-cp "$HERE/restore.sh" "$HERE/README.md" "$OUT/"
+cp "$HERE/restore.sh" "$OUT/"
 git -C "$ROOT" rev-parse HEAD >"$OUT/git_commit.txt"
 (cd "$OUT" && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 shasum -a 256 >SHA256SUMS)
 tar -czf "$OUT.tar.gz" -C "$OUT_BASE" "$(basename "$OUT")"
