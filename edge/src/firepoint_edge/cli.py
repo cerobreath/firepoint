@@ -32,7 +32,7 @@ def main(argv: list[str] | None = None) -> int:
     rp.add_argument("video", type=Path)
     rp.add_argument("--out", type=Path, default=None, help="annotated MP4")
     rp.add_argument("--data-dir", type=Path, default=Path("data/firepoint/edge-replay"))
-    rp.add_argument("--site", default="49.742,30.677", help="lat,lon used for evidence (fixed-site)")
+    rp.add_argument("--site", default="49.7425,30.6771", help="lat,lon used for evidence (fixed-site)")
     rp.add_argument("--fps", type=float, default=10.0)
     rp.add_argument("--config", type=Path, help="edge.toml to take [platform]/[camera]/[detector]/[tracker]/[site] from")
     rp.add_argument("--pose", type=Path, help="JSONL pose log aligned with the video (drone replay); needs a drone --config")
