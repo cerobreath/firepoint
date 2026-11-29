@@ -1,0 +1,64 @@
+device_id = "fp-edge-01"
+source = "rtsp://127.0.0.1:8554/thermal"
+data_dir = "/var/lib/firepoint-edge"
+server = ""
+target_fps = 10
+preview_overlay = "alerts"
+http_port = 8090
+http_bind = "127.0.0.1"
+http_allowed_origin = ""
+alert_cooldown_s = 60
+ignore_zones = []
+
+[site]
+lat = 49.7425
+lon = 30.6771
+uncertainty_m = 150
+source = "fixed-site"
+name = "demo: Site A (synthetic site position)"
+
+[detector]
+proc_scale = 0.5
+z_static = 3.5
+z_motion = 4.0
+min_area = 40
+
+[tracker]
+confirm_hits = 5
+confirm_window = 8
+max_misses = 15
+
+[obstruction]
+long_term_s = 90.0
+noise_k = 4.0
+noise_floor = 0.75
+decay_rate = 2.0
+process_hz = 2.0
+warmup_s = 5.0
+max_gap_s = 1.0
+max_gain_jump = 0.2
+removal_hold_s = 2.0
+max_latch_age_s = 300.0
+roi_padding_px = 64
+
+[platform]
+kind = "fixed"
+mavlink = "udpin:0.0.0.0:14550"
+gimbal = "fixed"
+mount_pitch_deg = -90
+frame_latency_ms = 150
+
+[camera]
+hfov_deg = 50
+
+[[corridor]]
+id = "gate-north"
+name = "North gate driveway"
+site_name = "Aid point A"
+polygon_px = [[180, 250], [470, 250], [600, 511], [60, 511]]
+lat = 49.7425
+lon = 30.6771
+position_uncertainty_m = 20.0
+min_area_px = 120
+alarm_s = 30.0
+clear_s = 10.0

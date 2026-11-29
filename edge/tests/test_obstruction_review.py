@@ -423,14 +423,21 @@ def test_evidence_contract_rounds_fractional_persistence():
     assert evidence.magnitude == evidence.attrs["persistence_s"] == 30.123
 
 
-def test_example_config_has_commented_corridor_and_current_parameters():
-    path = Path(__file__).resolve().parents[1] / "deploy" / "edge.example.toml"
-    source = path.read_text()
-    assert "corridor = []" not in source and "# [[corridor]]" in source
+def test_example_configs_load_without_corridors_and_with_fixed_camera_corridor():
     from firepoint_edge.config import load
 
-    cfg = load(path)
-    assert cfg.corridors == () and cfg.obstruction.short_term_s == 3
+    deploy = Path(__file__).resolve().parents[1] / "deploy"
+    cfg = load(deploy / "edge.example.toml")
+    assert cfg.corridors == ()
+    assert cfg.obstruction.short_term_s == 3
+
+    corridor_cfg = load(deploy / "edge.corridor.example.toml")
+    assert len(corridor_cfg.corridors) == 1
+    gate = corridor_cfg.corridors[0]
+    assert gate.id == "gate-north"
+    assert gate.min_area_px == 120
+    assert [list(point) for point in gate.polygon_px] == [[180, 250], [470, 250], [600, 511], [60, 511]]
+    assert corridor_cfg.platform.kind == "fixed"
 
 
 def test_outbox_retry_survives_camera_reset_without_latching_old_view(tmp_path, monkeypatch):
