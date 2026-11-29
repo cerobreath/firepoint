@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: If you use Fire Point in research or a derived system, please cite it as below.
+title: "Fire Point: Copernicus screening and Raspberry Pi 5 thermal detection in one operator queue"
+type: software
+authors:
+  - given-names: Bogdan
+    family-names: Nahornyy
+  - given-names: Denys
+    family-names: Lysenok
+  - given-names: Andrii
+    family-names: Savenko
+  - given-names: Mariia
+    family-names: Chornonoh
+repository-code: https://github.com/AndryS0/firepoint
+license: Apache-2.0
+date-released: 2026-11-29
+keywords:
+  - Copernicus
+  - Sentinel-1
+  - Sentinel-2
+  - Sentinel-3
+  - thermal imaging
+  - Raspberry Pi
+  - situational awareness
+  - civil protection
