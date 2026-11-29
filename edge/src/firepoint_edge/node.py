@@ -58,6 +58,14 @@ class StaticAlert:
     mean_z: float
     growth_since: float | None = None
     rearmed: bool = False
+    warming_until: float = -math.inf
+
+
+@dataclass
+class BaselineRegion:
+    bbox: tuple[int, int, int, int]
+    peak_z: float
+    area: int
 
 
 class Occupancy(NamedTuple):
@@ -83,6 +91,15 @@ def confidence(tr: Track) -> float:
     z = 1.0 - np.exp(-max(tr.peak_z - 3.0, 0.0) / 3.0)
     persist = min(1.0, tr.hits / 10.0) ** 0.5
     return float(round(np.clip(0.2 + 0.7 * z * persist, 0.2, 0.9), 3))
+
+
+def area_growth(tr: Track, window_s: float) -> float:
+    t_end = tr.hist[-1].t
+    areas = [h.area for h in tr.hist if t_end - h.t <= window_s and h.area > 0]
+    if len(areas) < 5:
+        return 1.0
+    head, tail = areas[: max(1, len(areas) // 4)], areas[-max(1, len(areas) // 4) :]
+    return float(np.median(tail) / max(np.median(head), 1))
 
 
 def cooling_trend(tr: Track, window_s: float) -> float | None:
@@ -353,8 +370,11 @@ class EdgeNode:
         self.camera_unstable_frames = 0
         self.camera_unstable_s = 0.0
         self.camera_motion_stats: dict = {}
+        self._camera_unstable_since: float | None = None
+        self._camera_blind_notified = False
         self._stability_t: float | None = None
         self._camera_transform = np.eye(3)
+        self._view_residual = (0.0, 0.0)
         self._view_reset_in_motion = False
         self.monitoring_reset = self.outbox.monitoring_reset()
         self._reset_note_pending = False
@@ -363,6 +383,9 @@ class EdgeNode:
             self.obstruction._use_commissioned = False
         self.suppressed_baseline = 0
         self._baseline_until: float | None = None
+        self._startup_until: float | None = None
+        self.baseline_regions: list[BaselineRegion] = []
+        self.startup_notices = 0
         self.raised_track_ids: set[int] = set()
         self.scene_baseline_ids: set[int] = set()
         self.camera_travel: tuple[float, float] | None = None
@@ -442,9 +465,14 @@ class EdgeNode:
         baseline_s = self.cfg.detector.scene_baseline_frames / self.cfg.target_fps
         if self._baseline_until is None:
             self._baseline_until = t_mono + baseline_s if baseline_s else -math.inf
+            self._startup_until = self._baseline_until
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
         if self._frame_shape is not None and self._frame_shape != gray.shape:
-            if self.obstruction is not None and not self.obstruction.accept_shape(gray.shape, t_mono):
+            if (
+                self.obstruction is not None
+                and not self.obstruction.accept_shape(gray.shape, t_mono)
+                and len(self.obstruction.disabled) < len(self.obstruction.corridors)
+            ):
                 self._finish(gray, t0, keep_preview, "Unexpected frame size - frame skipped")
                 return []
             self.det.reset()
@@ -459,26 +487,27 @@ class EdgeNode:
         was_unstable = self.camera_unstable
         moving_camera = res.camera_unstable or res.camera_shift > self.cfg.detector.cam_shift_px
         self.camera_motion_stats = res.stats
+        transform = res.camera_transform
+        if transform is not None:
+            self._register_view(res.camera_dxdy)
+            if self.obstruction is not None and not moving_camera and not self._view_reset_in_motion:
+                self.obstruction.register(transform)
         if moving_camera:
-            if baseline_s:
-                self._baseline_until = t_mono + self.cfg.settle_s + baseline_s
             if not was_unstable:
                 self.camera_moves += 1
                 self._camera_transform = np.eye(3)
                 self._view_reset_in_motion = False
                 log.info("camera unstable (%.1f px): alerts paused", res.camera_shift)
             self.settle_until = t_mono + self.cfg.settle_s
+            if t_mono <= self._baseline_until:
+                self._extend_open_baseline(t_mono + self.cfg.settle_s + baseline_s)
             tx, ty = self.camera_travel or (0.0, 0.0)
-            self.camera_travel = (tx + res.camera_dxdy[0], ty + res.camera_dxdy[1])
-            self._shift_view(round(res.camera_dxdy[0]), round(res.camera_dxdy[1]))
-            transform = res.camera_transform
-            if transform is None and res.camera_shift > 0:
-                transform = np.float64([[1, 0, res.camera_dxdy[0]], [0, 1, res.camera_dxdy[1]]])
+            self.camera_travel = (tx, ty) if transform is None else (tx + res.camera_dxdy[0], ty + res.camera_dxdy[1])
             if transform is not None:
                 self._camera_transform = np.vstack([transform, [0, 0, 1]]) @ self._camera_transform
             corners = np.float32([[[0, 0], [gray.shape[1], 0], [0, gray.shape[0]], [gray.shape[1], gray.shape[0]]]])
             travel = np.linalg.norm(cv2.transform(corners, self._camera_transform[:2])[0] - corners[0], axis=1).max()
-            if (transform is None or travel > self.cfg.camera_reset_px) and not self._view_reset_in_motion:
+            if transform is not None and travel > self.cfg.camera_reset_px and not self._view_reset_in_motion:
                 self._view_reset_in_motion = True
                 self.monitoring_reset = {
                     "count": self.monitoring_reset["count"] + 1,
@@ -500,8 +529,16 @@ class EdgeNode:
             self.camera_unstable_s += max(0, t_mono - self._stability_t)
         self._stability_t = t_mono
         self.camera_unstable_frames += int(paused)
+        if paused and self._camera_unstable_since is None:
+            self._camera_unstable_since = t_mono
+        if not paused:
+            self._camera_unstable_since = None
+            self._camera_blind_notified = False
+        if self._camera_blind() and not self._camera_blind_notified:
+            self._camera_blind_notified = True
+            log.warning("camera remains unstable: thermal and obstruction alerts paused for %.1fs", self._camera_unstable_duration())
         if self.camera_travel is not None and not paused:
-            self._settle_camera_move()
+            self._settle_camera_move(t_mono + baseline_s if baseline_s else -math.inf)
         blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
         confirmed, _ended = self.trk.update(blobs, t_mono)
         self._inherit_mover_identities(t_mono)
@@ -539,7 +576,8 @@ class EdgeNode:
                 continue
             if tr.last_t != t_mono:
                 continue
-            from_baseline = tr.scene_baseline or tr.first_t <= self._baseline_until
+            baseline_region = self._baseline_region(tr)
+            from_baseline = tr.scene_baseline or tr.first_t <= self._baseline_until or baseline_region is not None
             moving = tr.displacement() > self.cfg.static_px
             if moving and (not from_baseline or tr.motion_frac > 0.3):
                 if self.mover_identities.get(tid):
@@ -562,6 +600,10 @@ class EdgeNode:
                 self.suppressed_baseline += 1
                 self.scene_baseline_ids.add(tid)
                 self.static_alerts.setdefault(tid, StaticAlert(tr.bbox[2] * tr.bbox[3], tr.peak_z, tr.hist[-1].mean_z))
+                if baseline_region is None:
+                    self.baseline_regions.append(BaselineRegion(tr.bbox, tr.peak_z, tr.bbox[2] * tr.bbox[3]))
+                    if tr.first_t <= self._startup_until:
+                        out += self._startup_notice(tr, gray, t_utc)
                 continue
             trend = cooling_trend(tr, self.cfg.verify_s)
             if self._is_alerted_mover_standing_still(tr, trend):
@@ -576,7 +618,8 @@ class EdgeNode:
                 self.suppressed_residual += 1
                 log.info("residual heat suppressed track=%d trend=%+.2f provenance=%s", tr.track_id, trend, imprint_candidate)
                 continue
-            out += self._alert(tr, gray, t_utc, t_mono, f"static-stable({trend:+.2f})" if trend is not None else "static")
+            warming = (trend is not None and trend >= self.cfg.cooling_frac) or area_growth(tr, self.cfg.verify_s) >= self.cfg.area_growth_warming_ratio
+            out += self._alert(tr, gray, t_utc, t_mono, f"static-stable({trend:+.2f})" if trend is not None else "static", warming)
         self._finish(gray, t0, keep_preview, None)
         return out
 
@@ -589,6 +632,14 @@ class EdgeNode:
         except (sqlite3.Error, OSError):
             self._reset_note_retry_t = t_mono + 5
             log.exception("monitoring reset note retained for outbox retry")
+
+    def _camera_unstable_duration(self) -> float:
+        if self._camera_unstable_since is None or self._stability_t is None:
+            return 0.0
+        return max(0.0, self._stability_t - self._camera_unstable_since)
+
+    def _camera_blind(self) -> bool:
+        return self.camera_unstable and self._camera_unstable_duration() > self.cfg.camera_unstable_warning_s
 
     def _obstruction_alerts(self, gray: np.ndarray, t_utc: datetime, t_mono: float, paused: bool) -> list[Evidence]:
         if self.obstruction is None:
@@ -664,16 +715,19 @@ class EdgeNode:
     def _on_heartbeat_reply(self, reply: dict) -> None:
         self.pusher.set_fps(reply.get("stream_fps", 0))
 
-    def _settle_camera_move(self) -> None:
+    def _settle_camera_move(self, new_view_baseline_until: float) -> None:
         dx, dy = self.camera_travel
         self.camera_travel = None
         travel = math.hypot(dx, dy)
-        if self._view_reset_in_motion or travel > self.cfg.camera_reset_px:
+        if self._view_reset_in_motion:
+            self._view_reset_in_motion = False
             log.info("camera settled %.0f px away: new view, tracks and alert regions reset", travel)
             self._reset_view()
             self.det.reset_background()
+            self._baseline_until = new_view_baseline_until
             return
         log.info("camera settled %.0f px away: tracked identities and alert regions kept", travel)
+        self.trk.forget_positions()
 
     def _reset_view(self) -> None:
         self.trk.reset()
@@ -688,11 +742,27 @@ class EdgeNode:
         self.occupancy.clear()
         self.raised_track_ids.clear()
         self.scene_baseline_ids.clear()
+        self.baseline_regions.clear()
+
+    def _extend_open_baseline(self, until: float) -> None:
+        if self._startup_until == self._baseline_until:
+            self._startup_until = until
+        self._baseline_until = until
+        self.det.extend_scene_baseline()
+
+    def _register_view(self, dxdy: tuple[float, float]) -> None:
+        x, y = self._view_residual[0] + dxdy[0], self._view_residual[1] + dxdy[1]
+        dx, dy = round(x), round(y)
+        self._view_residual = (x - dx, y - dy)
+        if dx or dy:
+            self._shift_view(dx, dy)
 
     def _shift_view(self, dx: int, dy: int) -> None:
         self.trk.shift(dx, dy)
         for region in self.regions:
             region.bbox = shift_box(region.bbox, dx, dy)
+        for baseline in self.baseline_regions:
+            baseline.bbox = shift_box(baseline.bbox, dx, dy)
         self.occupancy = [o._replace(bbox=shift_box(o.bbox, dx, dy)) for o in self.occupancy]
 
     def _record_merges(self, t_mono: float) -> None:
@@ -765,6 +835,11 @@ class EdgeNode:
                 self.pending[tid] = (tr, t_mono)
             if state.rearmed:
                 continue
+            if t_mono < state.warming_until:
+                if tr.last_t == t_mono:
+                    state.area = max(state.area, tr.bbox[2] * tr.bbox[3])
+                    state.peak_z = max(state.peak_z, tr.hist[-1].peak_z)
+                continue
             area_grew = tr.bbox[2] * tr.bbox[3] >= state.area * self.cfg.static_growth_ratio
             contrast_rose = tr.hist[-1].peak_z >= state.peak_z * self.cfg.static_contrast_rise_ratio
             sustained_hot_object = tr.hist[-1].mean_z >= 0.6 * state.mean_z
@@ -797,7 +872,35 @@ class EdgeNode:
             return "wait"
         return "real"
 
-    def _alert(self, tr: Track, gray: np.ndarray, t_utc: datetime, t_mono: float, verified: str) -> list[Evidence]:
+    def _baseline_region(self, tr: Track) -> BaselineRegion | None:
+        return next(
+            (
+                region
+                for region in self.baseline_regions
+                if overlap_of_smaller(tr.bbox, region.bbox) > 0.5
+                and tr.peak_z < self.cfg.static_contrast_rise_ratio * region.peak_z
+                and tr.bbox[2] * tr.bbox[3] < self.cfg.static_growth_ratio**2 * region.area
+            ),
+            None,
+        )
+
+    def _startup_notice(self, tr: Track, gray: np.ndarray, t_utc: datetime) -> list[Evidence]:
+        if tr.peak_z < self.cfg.min_alert_z:
+            return []
+        crop_path = self._save_crop(gray, tr)
+        placement = self.locator.place(tr.bbox, (gray.shape[1], gray.shape[0]), tr.last_t)
+        ev = make_evidence(tr, self.cfg, gray.shape, t_utc, crop_path, "present-at-startup", placement)
+        ev.attrs["priority"] = "low"
+        ev.attrs["note"] = "hot source already present when monitoring started; not verified as new"
+        if self.monitoring_reset["count"]:
+            ev.attrs["monitoring_reset"] = dict(self.monitoring_reset)
+        if not self.outbox.put(ev.to_dict(), crop_path):
+            return []
+        self.startup_notices += 1
+        log.info("startup hot source track=%d z=%.1f reported once at low priority id=%s", tr.track_id, tr.peak_z, ev.evidence_id)
+        return [ev]
+
+    def _alert(self, tr: Track, gray: np.ndarray, t_utc: datetime, t_mono: float, verified: str, warming: bool = False) -> list[Evidence]:
         if tr.peak_z < self.cfg.min_alert_z:
             self.suppressed_weak += 1
             self.weak_watch[tr.track_id] = tr
@@ -826,7 +929,9 @@ class EdgeNode:
             return []
         self.raised_track_ids.add(tr.track_id)
         if not moving:
-            self.static_alerts.setdefault(tr.track_id, StaticAlert(tr.bbox[2] * tr.bbox[3], tr.peak_z, tr.hist[-1].mean_z if tr.hist else tr.peak_z))
+            state = self.static_alerts.setdefault(tr.track_id, StaticAlert(tr.bbox[2] * tr.bbox[3], tr.peak_z, tr.hist[-1].mean_z if tr.hist else tr.peak_z))
+            if warming and not growth:
+                state.warming_until = t_mono + self.cfg.alert_cooldown_s
         self.confirmed += 1
         log.info("ALERT track=%d label=%s %s z=%.1f conf=%.2f id=%s", tr.track_id, tr.label, verified, tr.peak_z, ev.confidence, ev.evidence_id)
         return [ev]
@@ -891,9 +996,17 @@ class EdgeNode:
             "camera_unstable": self.camera_unstable,
             "camera_unstable_frames": self.camera_unstable_frames,
             "camera_unstable_s": round(self.camera_unstable_s, 3),
+            "camera_unstable_duration_s": round(self._camera_unstable_duration(), 3),
+            "camera_blind": self._camera_blind(),
+            "operator_notices": (
+                [{"code": "camera_unstable", "priority": "low", "message": "Camera unstable; thermal and obstruction alerts paused"}]
+                if self._camera_blind()
+                else []
+            ),
             "camera_motion": self.camera_motion_stats,
             "monitoring_reset": dict(self.monitoring_reset),
             "suppressed_scene_baseline": self.suppressed_baseline,
+            "startup_notices": self.startup_notices,
             "obstruction_fit_failure_s": self.obstruction.fit_failure_s if self.obstruction is not None else 0,
             "obstruction_fit_failure_total_s": self.obstruction.fit_failure_total_s if self.obstruction is not None else 0,
             "obstruction_fit_recoveries": self.obstruction.fit_recoveries if self.obstruction is not None else 0,

@@ -439,7 +439,8 @@ def test_outbox_retry_survives_camera_reset_without_latching_old_view(tmp_path, 
         monkeypatch.setattr(node.outbox, "put", lambda *args: False)
         for i in range(500):
             node._obstruction_alerts(scene(BOX), CAPTURED + timedelta(seconds=8 + i / 10), 8 + i / 10, False)
-        monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=60, camera_dxdy=(60, 0)))
+        pan = np.float64([[1, 0, 60], [0, 1, 0]])
+        monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=60, camera_dxdy=(60, 0), camera_transform=pan))
         node.step(scene(BOX), CAPTURED + timedelta(seconds=58), 58, keep_preview=False)
         monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False))
         monkeypatch.setattr(node.outbox, "put", put)

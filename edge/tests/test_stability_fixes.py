@@ -15,21 +15,29 @@ from firepoint_edge.obstruction import ObstructionDetector
 from firepoint_edge.overlay import OverlayItem, alert_items, layout_labels, overlaps
 from firepoint_edge.tracker import Track
 
+PAN_60 = np.float64([[1, 0, 60], [0, 1, 0]])
+
+
+def verified_alerts(events):
+    return [event for event in events if event.attrs.get("verified") != "present-at-startup"]
+
 
 def textured():
     rng = np.random.default_rng(514)
     return np.clip(100 + cv2.GaussianBlur(rng.normal(0, 70, (256, 320)).astype(np.float32), (0, 0), 1), 0, 255).astype(np.uint8)
 
 
-@pytest.mark.parametrize("angle,dx,scale", [(0, 8, 1), (4, 0, 1), (0, 0, 1.04), (-3, 7, 0.98), (0, 2, 1)])
-def test_distributed_translation_rotation_scale_and_small_shakes_are_unstable(angle, dx, scale):
+@pytest.mark.parametrize(
+    "angle,dx,scale,unstable", [(0, 8, 1, True), (4, 0, 1, True), (0, 0, 1.04, True), (-3, 7, 0.98, True), (0, 2, 1, False), (0, 4, 1, True)]
+)
+def test_distributed_translation_rotation_scale_are_registered_and_unstable_above_threshold(angle, dx, scale, unstable):
     det = ThermalDetector()
     frame = textured()
     det.process(frame)
     matrix = cv2.getRotationMatrix2D((160, 128), angle, scale)
     matrix[0, 2] += dx
     result = det.process(cv2.warpAffine(frame, matrix, (320, 256), borderMode=cv2.BORDER_REFLECT))
-    assert result.camera_unstable
+    assert result.camera_unstable == unstable
     assert result.camera_transform is not None
     assert result.stats["motion_tiles"] >= 0.375
 
@@ -43,12 +51,14 @@ def test_single_moving_person_does_not_make_camera_unstable():
         assert not det.process(current).camera_unstable
 
 
-def test_incoherent_whole_scene_change_pauses_without_registration():
+def test_incoherent_whole_scene_change_is_not_registered_as_camera_motion():
     det = ThermalDetector()
     frame = textured()
     det.process(frame)
     result = det.process(np.flip(frame, axis=0).copy())
-    assert result.camera_unstable and result.stats["changed_fraction"] > 0.65
+    assert result.stats["changed_fraction"] > 0.65
+    assert result.camera_transform is None and result.camera_shift == 0
+    assert not result.camera_unstable
 
 
 def test_camera_status_metrics_and_paused_alerts(tmp_path):
@@ -103,12 +113,25 @@ def test_alert_overlay_hides_weak_transient_suppressed_and_labels_only_raised():
 
 def test_label_layout_has_no_collisions_and_stays_in_frame():
     items = layout_labels([OverlayItem((200, 50, 30, 40), f"Hotspot {i}.0 sigma") for i in range(16)], (512, 640))
-    boxes = [item.label_box for item in items]
-    assert all(box is not None for box in boxes)
+    boxes = [item.label_box for item in items if item.label_box is not None]
+    assert boxes
     for index, box in enumerate(boxes):
         x, y, w, h = box
         assert 0 <= x < x + w <= 640 and 22 <= y < y + h <= 512
         assert not any(overlaps(box, other) for other in boxes[index + 1 :])
+
+
+@pytest.mark.parametrize("bbox", [(200, 50, 30, 40), (600, 30, 36, 20), (0, 480, 40, 30), (300, 200, 20, 20)])
+def test_labels_stay_attached_to_their_box_or_are_dropped(bbox):
+    crowd = [OverlayItem(bbox, f"Hotspot {i}.0 sigma") for i in range(16)]
+    for item in layout_labels(crowd, (512, 640)):
+        if item.label_box is None:
+            continue
+        lx, ly, lw, lh = item.label_box
+        x, y, w, h = bbox
+        gap_x = max(0, max(lx, x) - min(lx + lw, x + w))
+        gap_y = max(0, max(ly, y) - min(ly + lh, y + h))
+        assert gap_x <= 2 and gap_y <= 2
 
 
 def test_unstable_preview_has_only_banner_and_minimal_status():
@@ -138,7 +161,7 @@ def test_scene_baseline_box_jitter_needs_foreground_motion_to_alert(tmp_path, mo
             blob = Blob(50 + i // 2, 50, 60, 60, 3600, 9, 7, foreground_fraction, "hotspot", True)
             monkeypatch.setattr(node.det, "process", lambda frame, blob=blob: FrameResult([blob], 1, 0, False))
             events.extend(node.step(np.zeros((256, 320), np.uint8), CAPTURED + timedelta(seconds=i / 10), i / 10, keep_preview=False))
-        assert len(events) == expected
+        assert len(verified_alerts(events)) == expected
     finally:
         node.outbox.close()
 
@@ -153,9 +176,9 @@ def test_person_present_at_startup_still_alerts_when_they_later_move(tmp_path, m
             monkeypatch.setattr(node.det, "process", lambda frame, blob=blob: FrameResult([blob], 1, 0, False))
             emitted = node.step(np.zeros((256, 320), np.uint8), CAPTURED + timedelta(seconds=i / 10), i / 10, keep_preview=False)
             if i <= 70:
-                assert emitted == []
+                assert verified_alerts(emitted) == []
             events.extend(emitted)
-        assert len(events) == 1 and events[0].attrs["verified"] == "moving"
+        assert [event.attrs["verified"] for event in events] == ["present-at-startup", "moving"]
     finally:
         node.outbox.close()
 
@@ -237,7 +260,8 @@ def test_large_view_change_retains_references_marks_reset_and_does_not_update_sq
         prior = make_obstruction_evidence(node.obstruction.active[0], node.cfg, (H, W), CAPTURED, None)
         node.outbox.put(prior.to_dict())
         node.outbox._db.set_trace_callback(statements.append)
-        monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=60, camera_dxdy=(60, 0), camera_unstable=True))
+        moved = FrameResult([], 1, 0, False, camera_shift=60, camera_dxdy=(60, 0), camera_unstable=True, camera_transform=PAN_60)
+        monkeypatch.setattr(node.det, "process", lambda frame: moved)
         for i in range(30):
             node.step(scene(BOX), CAPTURED + timedelta(seconds=58 + i / 10), 58 + i / 10, keep_preview=False)
         assert node.obstruction.active == []
@@ -287,7 +311,9 @@ def test_reset_note_disk_failure_retries_without_crashing_or_writing_every_frame
         raise sqlite3.OperationalError("disk full")
 
     monkeypatch.setattr(node.outbox, "note_monitoring_reset", full_disk)
-    monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_unstable=True))
+    monkeypatch.setattr(
+        node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=60, camera_dxdy=(60, 0), camera_unstable=True, camera_transform=PAN_60)
+    )
     try:
         for i in range(40):
             assert node.step(scene(), CAPTURED + timedelta(seconds=i / 10), i / 10, keep_preview=False) == []

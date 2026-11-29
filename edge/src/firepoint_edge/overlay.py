@@ -22,20 +22,29 @@ def overlaps(a: tuple[int, int, int, int], b: tuple[int, int, int, int]) -> bool
     return min(a[0] + a[2], b[0] + b[2]) > max(a[0], b[0]) and min(a[1] + a[3], b[1] + b[3]) > max(a[1], b[1])
 
 
+def attached_positions(bbox: tuple[int, int, int, int], lw: int, lh: int) -> list[tuple[int, int]]:
+    x, y, w, h = bbox
+    above, below = y - lh - 2, y + h + 2
+    positions = [(x, above), (x + w - lw, above), (x, below), (x + w - lw, below), (x + w + 2, y), (x - lw - 2, y)]
+    if w >= lw + 4 and h >= lh + 4:
+        positions.append((x + 2, y + 2))
+    return positions
+
+
 def layout_labels(items: list[OverlayItem], shape: tuple[int, ...]) -> list[OverlayItem]:
     height, width = shape[:2]
     occupied = [(0, 0, width, 22)]
     for item in items:
+        item.label_box = None
         if not item.text:
             continue
         (tw, th), baseline = cv2.getTextSize(item.text, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
         lw, lh = tw + 8, th + baseline + 6
-        x, y, _, h = item.bbox
-        positions = [(x, y - lh - 2), (x, y + h + 2)]
-        positions.extend((px, py) for py in range(24, height - lh, lh + 2) for px in range(4, width - lw, lw + 4))
-        for px, py in positions:
+        if lw > width:
+            continue
+        for px, py in attached_positions(item.bbox, lw, lh):
             box = (max(0, min(px, width - lw)), py, lw, lh)
-            if lw <= width and py >= 22 and py + lh <= height and not any(overlaps(box, old) for old in occupied):
+            if py >= 22 and py + lh <= height and not any(overlaps(box, old) for old in occupied):
                 item.label_box = box
                 occupied.append(box)
                 break

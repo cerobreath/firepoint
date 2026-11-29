@@ -91,6 +91,8 @@ class ObstructionDetector:
         return {c.id: sum(r.event.corridor.id == c.id for r in self._latched) for c in self.corridors}
 
     def disable(self, reason: str) -> None:
+        if len(self.disabled) == len(self.corridors):
+            return
         log.error("obstruction corridors disabled: %s", reason)
         self.disabled.update({c.id: reason for c in self.corridors})
         self._latched.clear()
@@ -381,6 +383,8 @@ class ObstructionDetector:
                 self._pending[event.event_id] = LatchedRegion(event, mask, self._long.copy(), contrast, self._clock)
 
     def accept_shape(self, shape: tuple[int, int], t: float) -> bool:
+        if len(self.disabled) == len(self.corridors):
+            return False
         if self._shape is None or shape == self._shape:
             self._odd_shape = self._odd_since = None
             return True

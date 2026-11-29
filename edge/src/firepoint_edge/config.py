@@ -202,9 +202,11 @@ class EdgeConfig:
     reflection_wait_s: float = 2.0
     settle_s: float = 2.0
     camera_reset_px: float = 32.0
+    camera_unstable_warning_s: float = 10.0
     min_alert_z: float = 5.0
     weak_rearm_s: float = 1.0
     static_growth_ratio: float = 1.5
+    area_growth_warming_ratio: float = 1.2
     static_contrast_rise_ratio: float = 1.25
     ignore_zones: tuple = ()
     detector: DetectorParams = field(default_factory=DetectorParams)
@@ -219,7 +221,9 @@ class EdgeConfig:
             raise ConfigError('preview_overlay must be "alerts" or "debug"')
         if self.target_fps <= 0 or not self.target_fps < float("inf"):
             raise ConfigError("target_fps must be finite and > 0")
-        if self.static_growth_ratio <= 1 or self.static_contrast_rise_ratio <= 1:
+        if not 0 < self.camera_unstable_warning_s < float("inf"):
+            raise ConfigError("camera_unstable_warning_s must be finite and > 0")
+        if self.static_growth_ratio <= 1 or self.static_contrast_rise_ratio <= 1 or self.area_growth_warming_ratio <= 1:
             raise ConfigError("static growth and contrast rise ratios must be > 1")
         if self.http_allowed_origin is not None:
             try:
@@ -291,8 +295,10 @@ def load(path: Path) -> EdgeConfig:
         "weak_rearm_s",
         "static_growth_ratio",
         "static_contrast_rise_ratio",
+        "area_growth_warming_ratio",
         "settle_s",
         "camera_reset_px",
+        "camera_unstable_warning_s",
         "provenance_s",
         "imprint_max_contrast_ratio",
         "standing_mover_max_contrast_ratio",
@@ -335,8 +341,10 @@ def load(path: Path) -> EdgeConfig:
         weak_rearm_s=float(raw.get("weak_rearm_s", 1.0)),
         static_growth_ratio=float(raw.get("static_growth_ratio", 1.5)),
         static_contrast_rise_ratio=float(raw.get("static_contrast_rise_ratio", 1.25)),
+        area_growth_warming_ratio=float(raw.get("area_growth_warming_ratio", 1.2)),
         settle_s=float(raw.get("settle_s", 2.0)),
         camera_reset_px=float(raw.get("camera_reset_px", 32.0)),
+        camera_unstable_warning_s=float(raw.get("camera_unstable_warning_s", 10.0)),
         provenance_s=float(raw.get("provenance_s", 120.0)),
         imprint_max_contrast_ratio=float(raw.get("imprint_max_contrast_ratio", 0.8)),
         standing_mover_max_contrast_ratio=float(raw.get("standing_mover_max_contrast_ratio", 1.1)),

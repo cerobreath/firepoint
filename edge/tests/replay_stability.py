@@ -14,7 +14,7 @@ import cv2
 RECORDINGS = Path("data/firepoint/thermal")
 
 
-def evaluate(video: Path, target_fps: float = 10) -> dict:
+def evaluate(video: Path, target_fps: float = 10, start_s: float = 0.0, end_s: float = float("inf")) -> dict:
     from firepoint_edge.config import EdgeConfig, SiteConfig
     from firepoint_edge.node import EdgeNode
 
@@ -23,16 +23,20 @@ def evaluate(video: Path, target_fps: float = 10) -> dict:
         raise ValueError(f"cannot open {video.name}")
     fps = cap.get(cv2.CAP_PROP_FPS)
     captured = datetime(2026, 11, 28, tzinfo=UTC)
-    with TemporaryDirectory(prefix="replay-", dir=Path(__file__).parents[1]) as directory:
+    with TemporaryDirectory(prefix="replay-") as directory:
         node = EdgeNode(EdgeConfig("replay", str(video), SiteConfig(50, 30), data_dir=Path(directory)))
         node._save_crop = lambda *args: None
         node._save_evidence_frame = lambda *args: None
         alerts, periods, timings, motion = [], [], [], []
-        index, next_t, unstable_start = 0, 0.0, None
+        if start_s > 0:
+            cap.set(cv2.CAP_PROP_POS_MSEC, start_s * 1000)
+        index, next_t, unstable_start = round(cap.get(cv2.CAP_PROP_POS_FRAMES)), start_s, None
         try:
             while cap.grab():
                 t = index / fps
                 index += 1
+                if t > end_s:
+                    break
                 if t + 1e-9 < next_t:
                     continue
                 next_t += 1 / target_fps
@@ -65,9 +69,9 @@ def evaluate(video: Path, target_fps: float = 10) -> dict:
                         **{key: round(stats.get(key, 0), 4) for key in ("changed_fraction", "motion_tiles", "phase_response", "phase_shift_px")},
                     }
                 )
-            duration = index / fps
+            duration = min(index / fps, end_s) - start_s
             if unstable_start is not None:
-                periods.append([round(unstable_start, 2), round(duration, 2)])
+                periods.append([round(unstable_start, 2), round(start_s + duration, 2)])
             return {
                 "clip": video.name,
                 "duration_s": round(duration, 2),
@@ -95,7 +99,7 @@ def main():
     args = parser.parse_args()
     cv2.setNumThreads(1)
     logging.disable(logging.WARNING)
-    with TemporaryDirectory(prefix="revision-", dir=Path(__file__).parents[1]) as source:
+    with TemporaryDirectory(prefix="revision-") as source:
         if args.revision:
             prefix = "firepoint/edge/src/"
             names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", args.revision, prefix], text=True).splitlines()

@@ -52,6 +52,7 @@ class Observation(NamedTuple):
     cx: float
     cy: float
     peak_z: float
+    area: int = 0
 
 
 @dataclass
@@ -147,7 +148,7 @@ class Tracker:
                 scene_baseline=b.scene_baseline,
                 motion_frac=b.motion_frac,
             )
-            tr.hist = deque([Observation(t, b.mean_z, *centre(b.bbox), b.peak_z)], maxlen=self.p.history)
+            tr.hist = deque([Observation(t, b.mean_z, *centre(b.bbox), b.peak_z, b.w * b.h)], maxlen=self.p.history)
             self.tracks[tid] = tr
 
         confirmed, ended = [], []
@@ -171,6 +172,12 @@ class Tracker:
             tr.bbox = shift_box(tr.bbox, dx, dy)
             tr.peak_bbox = shift_box(tr.peak_bbox, dx, dy)
             tr.hist = deque((h._replace(cx=h.cx + dx, cy=h.cy + dy) for h in tr.hist), maxlen=tr.hist.maxlen)
+
+    def forget_positions(self) -> None:
+        for tr in [*self.tracks.values(), *self._ended]:
+            if tr.hist:
+                last = tr.hist[-1]
+                tr.hist = deque((h._replace(cx=last.cx, cy=last.cy) for h in tr.hist), maxlen=tr.hist.maxlen)
 
     def is_revivable(self, track_id: int) -> bool:
         return any(tr.track_id == track_id for tr in self._ended)
@@ -205,6 +212,6 @@ class Tracker:
         tr.misses = 0
         tr.labels[b.label] = tr.labels.get(b.label, 0) + 1
         tr.label = max(tr.labels, key=tr.labels.get)
-        tr.hist.append(Observation(t, b.mean_z, *centre(b.bbox), b.peak_z))
+        tr.hist.append(Observation(t, b.mean_z, *centre(b.bbox), b.peak_z, b.w * b.h))
         if b.peak_z > tr.peak_z:
             tr.peak_z, tr.peak_bbox, tr.peak_t = b.peak_z, b.bbox, t
