@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from "react"
 
 import { Button } from "@/components/ui/button"
+import { useCropRefresh } from "@/hooks/use-crop-refresh"
 import { useKeyBindings } from "@/hooks/use-key-bindings"
 import { useSearchQuery } from "@/hooks/use-search-query"
 import { useCandidates } from "@/lib/api/candidates/get-candidates"
@@ -44,6 +45,7 @@ export function ListView({ renderDetail }: ListViewProps) {
   const [mapViewport] = useState(readMapViewport)
   const bbox = params.inMapView && mapViewport ? mapViewport : undefined
   const candidates = useCandidates({ bbox })
+  const onCropExpired = useCropRefresh(candidates.refetch)
   const tableArea = useRef<HTMLDivElement>(null)
 
   const matching = (candidates.data?.features ?? []).filter(
@@ -162,6 +164,7 @@ export function ListView({ renderDetail }: ListViewProps) {
             onSort={params.sortBy}
             selectedKey={selectedKey}
             onSelect={select}
+            onCropExpired={onCropExpired}
           />
           {message}
         </div>

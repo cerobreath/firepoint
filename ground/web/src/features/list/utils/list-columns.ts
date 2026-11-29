@@ -2,6 +2,7 @@ import type { SortKey } from "./list-params"
 
 export type ListColumnId =
   | "rank"
+  | "crop"
   | "site"
   | "score"
   | "range"
@@ -27,6 +28,7 @@ export const LIST_COLUMNS: readonly ListColumn[] = [
     align: "right",
     sortKey: "rank",
   },
+  { id: "crop", label: "Crop", className: "w-[60px] pl-4", align: "left" },
   { id: "site", label: "Site", className: "w-[284px] pl-4", align: "left" },
   {
     id: "score",

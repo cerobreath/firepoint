@@ -1,5 +1,5 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query"
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useNavigate } from "react-router"
 import { toast } from "sonner"
 
@@ -15,8 +15,14 @@ import type {
   CandidateCollection,
   CandidateDetail,
 } from "@/types/api"
+import { formatUtcDayTime } from "@/utils/format-time"
+import { type GroundCrop, groundCropImage } from "@/utils/ground-evidence"
 
-import { type ThermalNotice, ThermalToast } from "../components/thermal-toast"
+import {
+  type CropOpenHandler,
+  type ThermalNotice,
+  ThermalToast,
+} from "../components/thermal-toast"
 import { deviceOfSource } from "../utils/notification-format"
 
 export const NOTIFICATION_TOASTER_ID = "notifications"
@@ -43,9 +49,16 @@ export const candidateWithEvidence = (
       )
     )
 
+export type ToastCropViewer = { crop: GroundCrop; open: boolean }
+
+const cropImage = (crop: GroundCrop) =>
+  groundCropImage(crop, formatUtcDayTime(crop.observed_at))
+
 export function useThermalToasts() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
+  const [viewer, setViewer] = useState<ToastCropViewer | null>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
   const deferred = useRef<ThermalNotice[]>([])
   const visible = useRef<string[]>([])
   const closeTimers = useRef(new Map<string, ReturnType<typeof setTimeout>>())
@@ -73,6 +86,11 @@ export function useThermalToasts() {
     [navigate, queryClient]
   )
 
+  const openCrop = useCallback<CropOpenHandler>((crop, trigger) => {
+    returnFocus.current = trigger
+    setViewer({ crop, open: true })
+  }, [])
+
   const present = useCallback(
     (notice: ThermalNotice) => {
       visible.current = [...visible.current, notice.evidenceId]
@@ -82,7 +100,13 @@ export function useThermalToasts() {
         toast.dismiss(oldest)
       }
       toast.custom(
-        () => <ThermalToast notice={notice} onShow={() => show(notice)} />,
+        () => (
+          <ThermalToast
+            notice={notice}
+            onShow={() => show(notice)}
+            onOpenCrop={openCrop}
+          />
+        ),
         {
           id: notice.evidenceId,
           toasterId: NOTIFICATION_TOASTER_ID,
@@ -97,7 +121,7 @@ export function useThermalToasts() {
         setTimeout(() => toast.dismiss(notice.evidenceId), TOAST_DURATION_MS)
       )
     },
-    [forget, show]
+    [forget, openCrop, show]
   )
 
   useStreamEvent("evidence.ingested", (payload) => {
@@ -121,4 +145,17 @@ export function useThermalToasts() {
       }),
     [present]
   )
+
+  return {
+    lightbox: viewer && {
+      images: [cropImage(viewer.crop)],
+      open: viewer.open,
+      onClose: () =>
+        setViewer((current) => current && { ...current, open: false }),
+      onClosed: () => {
+        setViewer(null)
+        if (returnFocus.current?.isConnected) returnFocus.current.focus()
+      },
+    },
+  }
 }

@@ -13,6 +13,7 @@ import {
 
 import { TOAST_DURATION_MS } from "@/features/notifications/hooks/use-thermal-toasts"
 import { beginDecision } from "@/lib/decision-activity"
+import { createThermalEvidence } from "@/testing/data-generators"
 import {
   FakeEventSource,
   installFakeEventSource,
@@ -359,5 +360,98 @@ describe("notification-toaster: thermal-toast", () => {
     await waitFor(() =>
       expect(router.state.location.search).toBe(`?candidate=${candidate.id}`)
     )
+  })
+})
+
+describe("notification-toaster: thermal-toast with thermal-thumbnail", () => {
+  const FIRST_CROP = "https://storage.example.org/crops/toast-0001.jpg"
+  const FRESH_CROP = "https://storage.example.org/crops/toast-0001-fresh.jpg"
+  const CROP_NAME = "Thermal crop, fp-edge-01 14:52 UTC"
+
+  const toastStack = () =>
+    within(screen.getByRole("region", { name: /Detection notifications/ }))
+
+  const addGroundCrop = () => {
+    const [candidate] = db.candidates
+    const ground = createThermalEvidence({
+      evidence_id: "toast-ground-1",
+      crop_url: FIRST_CROP,
+      magnitude: 8.7,
+      attrs: {
+        label: "hotspot",
+        verified: "static",
+        site_name: "Pump station 3",
+      },
+    })
+    candidate.properties.evidence = [...candidate.properties.evidence, ground]
+    return ground
+  }
+
+  it("shows the crop, class label, relative contrast and site, and opens the crop in the lightbox", async () => {
+    addGroundCrop()
+    await openApp()
+    thermal("toast-ground-1")
+    const thumbnail = await toastStack().findByRole(
+      "button",
+      { name: `Open ${CROP_NAME}` },
+      { timeout: 3000 }
+    )
+    const image = within(thumbnail).getByRole("img", { name: CROP_NAME })
+    expect(image).toHaveAttribute("src", FIRST_CROP)
+    expect(image).toHaveAttribute("loading", "lazy")
+    const stack = toastStack()
+    expect(stack.getByText("Hotspot · Static")).toBeInTheDocument()
+    expect(
+      stack.getByText("8.7σ relative contrast · Pump station 3")
+    ).toBeInTheDocument()
+    expect(stack.getByText("fp-edge-01 · 15:01 UTC")).toBeInTheDocument()
+
+    await userEvent.click(thumbnail)
+    expect(
+      await screen.findByText("Thermal ground · fp-edge-01 · 28 Nov 14:52 UTC")
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText("Hotspot · Static · 8.7σ relative contrast")
+    ).toBeInTheDocument()
+    await userEvent.keyboard("{Escape}")
+    await waitFor(() => expect(thumbnail).toHaveFocus())
+    expect(
+      toastStack().getByRole("button", { name: "Show" })
+    ).toBeInTheDocument()
+  })
+
+  it("refetches once when the presigned crop expired, then falls back to a placeholder", async () => {
+    const ground = addGroundCrop()
+    await openApp()
+    thermal("toast-ground-1")
+    const expired = await toastStack().findByRole(
+      "img",
+      { name: CROP_NAME },
+      { timeout: 3000 }
+    )
+    ground.crop_url = FRESH_CROP
+    fireEvent.error(expired)
+    expect(toastStack().getByText("Reloading…")).toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        toastStack().getByRole("img", { name: CROP_NAME })
+      ).toHaveAttribute("src", FRESH_CROP)
+    )
+
+    fireEvent.error(toastStack().getByRole("img", { name: CROP_NAME }))
+    expect(toastStack().getByText("Image unavailable")).toBeInTheDocument()
+    expect(toastStack().getByText("Hotspot · Static")).toBeInTheDocument()
+  })
+
+  it("keeps a text-only toast when the evidence carries no crop", async () => {
+    const ground = addGroundCrop()
+    ground.crop_url = null
+    await openApp()
+    thermal("toast-ground-1")
+    expect(
+      await toastStack().findByText("No crop", undefined, { timeout: 3000 })
+    ).toBeInTheDocument()
+    expect(toastStack().getByText("Hotspot · Static")).toBeInTheDocument()
+    expect(toastStack().queryByRole("img")).not.toBeInTheDocument()
   })
 })

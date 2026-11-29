@@ -1,6 +1,14 @@
 import { Button } from "@/components/ui/button"
+import type { GroundCrop } from "@/utils/ground-evidence"
 
-import { formatClockMinutes } from "../utils/notification-format"
+import { useThermalEvidence } from "../hooks/use-thermal-evidence"
+import {
+  formatClockMinutes,
+  THERMAL_FALLBACK_LABEL,
+  thermalSummary,
+} from "../utils/notification-format"
+
+import { ThermalThumbnail } from "./thermal-thumbnail"
 
 export type ThermalNotice = {
   evidenceId: string
@@ -8,23 +16,43 @@ export type ThermalNotice = {
   receivedAt: number
 }
 
+export type CropOpenHandler = (crop: GroundCrop, trigger: HTMLElement) => void
+
 type ThermalToastProps = {
   notice: ThermalNotice
   onShow: () => void
+  onOpenCrop: CropOpenHandler
 }
 
-export function ThermalToast({ notice, onShow }: ThermalToastProps) {
+export function ThermalToast({
+  notice,
+  onShow,
+  onOpenCrop,
+}: ThermalToastProps) {
+  const { evidence, loading, onCropExpired } = useThermalEvidence(
+    notice.evidenceId
+  )
+  const summary = evidence
+    ? thermalSummary(evidence)
+    : { label: THERMAL_FALLBACK_LABEL, detail: null }
   return (
-    <div className="flex h-14 w-80 items-center gap-2.5 rounded-[2px] border border-hairline bg-surface-2 px-3.5 font-sans text-text-1">
-      <svg
-        aria-hidden
-        viewBox="0 0 12 12"
-        className="size-3 shrink-0 text-text-2"
-      >
-        <path d="M6 1.5v9M1.5 6h9" stroke="currentColor" strokeWidth="1.5" />
-      </svg>
+    <div className="flex min-h-14 w-80 items-center gap-2.5 rounded-[2px] border border-hairline bg-surface-2 py-2 pr-3.5 pl-2 font-sans text-text-1">
+      <ThermalThumbnail
+        key={evidence?.crop_url ?? "no-crop"}
+        evidence={evidence}
+        loading={loading}
+        onExpired={onCropExpired}
+        onOpen={onOpenCrop}
+      />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-[15px] leading-[18px]">Thermal anomaly</span>
+        <span className="truncate text-[15px] leading-[18px]">
+          {summary.label}
+        </span>
+        {summary.detail && (
+          <span className="truncate text-[13px] leading-4 text-text-1">
+            {summary.detail}
+          </span>
+        )}
         <span className="truncate text-[13px] leading-4 text-text-2">
           {notice.device} · {formatClockMinutes(notice.receivedAt)}
         </span>

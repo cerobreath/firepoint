@@ -1,6 +1,13 @@
 import { m } from "framer-motion"
 import { ChevronDown, ChevronUp } from "lucide-react"
-import type { KeyboardEvent, ReactNode } from "react"
+import {
+  type KeyboardEvent,
+  lazy,
+  type ReactNode,
+  Suspense,
+  useRef,
+  useState,
+} from "react"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -16,6 +23,11 @@ import { dispatch } from "@/lib/keys"
 import { cn } from "@/lib/utils"
 import type { Candidate, ReviewStatus } from "@/types/api"
 import { formatUtcDayTime } from "@/utils/format-time"
+import {
+  type GroundCrop,
+  groundCropImage,
+  groundCropsNewestFirst,
+} from "@/utils/ground-evidence"
 import { accessStateOf } from "@/utils/passability"
 
 import {
@@ -35,16 +47,24 @@ import {
   siteLabel,
 } from "../utils/list-rows"
 
+import { CropThumbnail } from "./crop-thumbnail"
 import { SensorGlyph } from "./sensor-glyph"
 import { AccessTag, StatusGlyph } from "./status-glyph"
 
 const MotionTableRow = m.create(TableRow)
+
+const ImageLightbox = lazy(() =>
+  import("@/lib/image-lightbox").then((module) => ({
+    default: module.ImageLightbox,
+  }))
+)
 
 const SKELETON_ROWS = 8
 const SKELETON_SITE_WIDTHS = [180, 120, 150, 200, 140, 170, 110, 160]
 
 const SKELETON_BAR: Record<ListColumnId, string> = {
   rank: "ml-auto w-4",
+  crop: "w-8",
   site: "",
   score: "ml-auto w-6",
   range: "ml-auto w-12",
@@ -159,11 +179,32 @@ function SensorSlots({ candidate }: { candidate: Candidate }) {
   )
 }
 
-function cellContent(id: ListColumnId, candidate: Candidate): ReactNode {
+type CropHandlers = {
+  onOpenCrops: (crops: GroundCrop[], trigger: HTMLElement) => void
+  onCropExpired: (evidenceId: string) => boolean
+}
+
+function cellContent(
+  id: ListColumnId,
+  candidate: Candidate,
+  crops: CropHandlers
+): ReactNode {
   const props = candidate.properties
   switch (id) {
     case "rank":
       return formatRank(props.rank)
+    case "crop": {
+      const series = groundCropsNewestFirst(props.evidence)
+      const [newest] = series
+      return newest ? (
+        <CropThumbnail
+          key={newest.crop_url}
+          crop={newest}
+          onOpen={(trigger) => crops.onOpenCrops(series, trigger)}
+          onExpired={crops.onCropExpired}
+        />
+      ) : null
+    }
     case "site": {
       const site = siteLabel(candidate)
       const access = accessStateOf(props)
@@ -212,6 +253,7 @@ type DetectionRowProps = {
   showFiller: boolean
   selected: boolean
   onSelect: (key: string) => void
+  crops: CropHandlers
 }
 
 function DetectionRow({
@@ -221,6 +263,7 @@ function DetectionRow({
   showFiller,
   selected,
   onSelect,
+  crops,
 }: DetectionRowProps) {
   const selectOnKey = (event: KeyboardEvent<HTMLTableRowElement>) => {
     dispatch(event.nativeEvent, [
@@ -251,7 +294,7 @@ function DetectionRow({
             MUTED_COLUMNS.has(column.id) && "text-text-2"
           )}
         >
-          {cellContent(column.id, candidate)}
+          {cellContent(column.id, candidate, crops)}
         </TableCell>
       ))}
       {showFiller && (
@@ -310,7 +353,13 @@ type DetectionsTableProps = {
   onSort: (key: SortKey) => void
   selectedKey: string | null
   onSelect: (key: string) => void
+  onCropExpired: (evidenceId: string) => boolean
 }
+
+type CropViewer = { crops: GroundCrop[]; index: number; open: boolean }
+
+const cropImage = (crop: GroundCrop) =>
+  groundCropImage(crop, formatUtcDayTime(crop.observed_at))
 
 export function DetectionsTable({
   rows,
@@ -320,39 +369,71 @@ export function DetectionsTable({
   onSort,
   selectedKey,
   onSelect,
+  onCropExpired,
 }: DetectionsTableProps) {
   const columns = visibleColumns(showStatus)
   const showFiller = !showStatus
+  const [viewer, setViewer] = useState<CropViewer | null>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const crops: CropHandlers = {
+    onOpenCrops: (series, trigger) => {
+      returnFocus.current = trigger
+      setViewer({ crops: series, index: 0, open: true })
+    },
+    onCropExpired,
+  }
   return (
-    <Table
-      aria-label="Detections"
-      className="table-fixed border-separate border-spacing-0 text-[13px]"
-    >
-      <TableHeader className="[&_tr]:border-0">
-        <HeaderRow
-          columns={columns}
-          sort={sort}
-          onSort={onSort}
-          showFiller={showFiller}
-        />
-      </TableHeader>
-      <TableBody>
-        {skeleton ? (
-          <SkeletonRows columns={columns} showFiller={showFiller} />
-        ) : (
-          rows.map((candidate, index) => (
-            <DetectionRow
-              key={candidate.id}
-              candidate={candidate}
-              index={index}
-              columns={columns}
-              showFiller={showFiller}
-              selected={candidate.id === selectedKey}
-              onSelect={onSelect}
-            />
-          ))
-        )}
-      </TableBody>
-    </Table>
+    <>
+      <Table
+        aria-label="Detections"
+        className="table-fixed border-separate border-spacing-0 text-[13px]"
+      >
+        <TableHeader className="[&_tr]:border-0">
+          <HeaderRow
+            columns={columns}
+            sort={sort}
+            onSort={onSort}
+            showFiller={showFiller}
+          />
+        </TableHeader>
+        <TableBody>
+          {skeleton ? (
+            <SkeletonRows columns={columns} showFiller={showFiller} />
+          ) : (
+            rows.map((candidate, index) => (
+              <DetectionRow
+                key={candidate.id}
+                candidate={candidate}
+                index={index}
+                columns={columns}
+                showFiller={showFiller}
+                selected={candidate.id === selectedKey}
+                onSelect={onSelect}
+                crops={crops}
+              />
+            ))
+          )}
+        </TableBody>
+      </Table>
+      {viewer && (
+        <Suspense fallback={null}>
+          <ImageLightbox
+            images={viewer.crops.map(cropImage)}
+            index={viewer.index}
+            open={viewer.open}
+            onIndexChange={(index) =>
+              setViewer((current) => current && { ...current, index })
+            }
+            onClose={() =>
+              setViewer((current) => current && { ...current, open: false })
+            }
+            onClosed={() => {
+              setViewer(null)
+              returnFocus.current?.focus()
+            }}
+          />
+        </Suspense>
+      )}
+    </>
   )
 }

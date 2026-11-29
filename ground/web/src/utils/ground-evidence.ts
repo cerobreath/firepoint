@@ -171,3 +171,18 @@ export function cropDescription(evidence: Evidence): string {
     .filter((part): part is string => part !== null)
     .join(" · ")
 }
+
+export const groundSiteName = (evidence: Evidence) =>
+  accessSite(evidence)?.name ?? siteNameOf(evidence)
+
+const utcMinutes = (iso: string) => new Date(iso).toISOString().slice(11, 16)
+
+export const groundCropAlt = (evidence: Evidence) =>
+  `Thermal crop, ${groundSource(evidence)} ${utcMinutes(evidence.observed_at)} UTC`
+
+export const groundCropImage = (crop: GroundCrop, observedAt: string) => ({
+  src: crop.crop_url,
+  alt: groundCropAlt(crop),
+  title: cropTitle(crop, observedAt),
+  description: cropDescription(crop),
+})

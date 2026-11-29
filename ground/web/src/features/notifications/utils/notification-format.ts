@@ -1,4 +1,46 @@
-import type { CandidateProperties, Sensor } from "@/types/api"
+import type { CandidateProperties, Evidence, Sensor } from "@/types/api"
+import {
+  corridorName,
+  groundSiteName,
+  groundVerdict,
+  isRelativeContrast,
+  kindLabel,
+  relativeContrastShort,
+  staticSeconds,
+} from "@/utils/ground-evidence"
+import { isAccessObstruction } from "@/utils/passability"
+
+export const THERMAL_FALLBACK_LABEL = "Thermal anomaly"
+
+export type ThermalSummary = { label: string; detail: string | null }
+
+const joined = (parts: (string | null)[]) => {
+  const present = parts.filter((part): part is string => part !== null)
+  return present.length > 0 ? present.join(" · ") : null
+}
+
+export function thermalSummary(evidence: Evidence): ThermalSummary {
+  const site = groundSiteName(evidence)
+  if (isAccessObstruction(evidence)) {
+    const seconds = staticSeconds(evidence)
+    const corridor = corridorName(evidence)
+    return {
+      label: kindLabel(evidence),
+      detail: joined([
+        corridor,
+        seconds !== null ? `static ${Math.round(seconds)} s` : null,
+        corridor === site ? null : site,
+      ]),
+    }
+  }
+  return {
+    label: groundVerdict(evidence) ?? kindLabel(evidence),
+    detail: joined([
+      isRelativeContrast(evidence) ? relativeContrastShort(evidence) : null,
+      site,
+    ]),
+  }
+}
 
 const SENSOR_SHORT_NAME: Record<Sensor, string> = {
   "sentinel-1": "Sentinel-1",
