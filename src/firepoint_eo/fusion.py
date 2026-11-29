@@ -45,6 +45,16 @@ def _utm_epsg(lon: float, lat: float) -> int:
     return (32600 if lat >= 0 else 32700) + int((lon + 180) // 6) + 1
 
 
+def _nearest_site(location: Point, epsg: int, sites: list[Site], radius_m: float) -> dict | None:
+    fwd = Transformer.from_crs(4326, epsg, always_xy=True).transform
+    measured = [(location.distance(Point(*fwd(site.lon, site.lat))), site) for site in sites]
+    within = [(d, site) for d, site in measured if d <= radius_m]
+    if not within:
+        return None
+    distance, site = min(within, key=lambda pair: pair[0])
+    return {"name": site.name, "kind": site.kind, "distance_m": round(distance, 1), "source": site.source}
+
+
 def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: FusionParams = FusionParams()) -> list[InspectionCandidate]:
     if not evidence:
         return []
@@ -73,7 +83,7 @@ def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: Fusi
                     first_observed=event.observed_at,
                     last_observed=event.observed_at,
                     evidence=[event],
-                    nearest_site=None,
+                    nearest_site=_nearest_site(location, epsg, sites or [], params.site_radius_m),
                     rationale=["access obstruction; no fire confidence"],
                 )
             )
