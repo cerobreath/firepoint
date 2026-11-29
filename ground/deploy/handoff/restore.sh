@@ -65,5 +65,5 @@ done. Devices were restored WITHOUT their token hashes (revoked). Re-issue one p
   docker compose run --rm -T worker device add fp-edge-01 --label "Pi 5 bench rig"
 and put the printed token into /etc/firepoint-edge/secrets.env on the Pi (FIREPOINT_EDGE_TOKEN=...),
 then set `server` in /etc/firepoint-edge/edge.toml to this machine's LAN IP and `sudo systemctl restart firepoint-edge`.
-Offline EO replay (no downloads):  cd firepoint && .venv/bin/firepoint-eo --offline screen configs/private/<case>.toml
+Offline EO replay (no downloads):  cd firepoint && .venv/bin/firepoint-eo --offline screen configs/cases/<case>.toml
 TXT
