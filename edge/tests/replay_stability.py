@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -11,7 +12,7 @@ from tempfile import TemporaryDirectory
 
 import cv2
 
-RECORDINGS = Path("data/firepoint/thermal")
+RECORDINGS = Path(os.environ.get("FIREPOINT_THERMAL_DIR", "data/firepoint/thermal"))
 
 
 def evaluate(video: Path, target_fps: float = 10, start_s: float = 0.0, end_s: float = float("inf")) -> dict:
