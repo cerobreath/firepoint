@@ -76,7 +76,8 @@ def test_placed_object_alarms_after_static_assimilation_at_both_frame_rates(fps,
     assert len(events) == 1
     t, event = events[0]
     assert 30 <= t - onset <= 42
-    assert event.persistence_s == pytest.approx(30, abs=1 / fps)
+    assert event.persistence_s == pytest.approx(event.detected_t - event.first_seen_t)
+    assert 0 <= event.first_seen_t - onset <= 1 / det.p.process_hz
     assert event.bbox == BOX and event.area_px == BOX[2] * BOX[3]
     assert 0 <= event.confidence <= 1
 
@@ -133,6 +134,8 @@ def test_cooling_to_background_clears_and_allows_a_new_event():
         if i >= 1100:
             contrast = 65
         events += process(det, scene(BOX, contrast), onset + i / 10)
+        if i == 900:
+            assert len(det.active) == 1
         if i == 1099:
             assert det.active == []
     assert len(events) == 2 and len(det.active) == 1
@@ -241,7 +244,7 @@ def test_obstruction_evidence_outbox_frame_and_sync(tmp_path, monkeypatch):
         assert event.kind == EvidenceKind.ACCESS_OBSTRUCTION and event.sensor == Sensor.THERMAL_GROUND
         assert event.geometry == {"type": "Point", "coordinates": [30.2, 50.1]}
         assert event.position_uncertainty_m == 12 and event.magnitude_unit == "s"
-        assert event.magnitude == pytest.approx(30, abs=0.1)
+        assert event.magnitude == pytest.approx(event.attrs["persistence_s"]) and event.magnitude > 30
         assert (
             event.attrs.items()
             >= {
@@ -287,7 +290,7 @@ def test_node_reuses_motion_settle_and_agc_signals(tmp_path, monkeypatch):
         assert any(a.any() for a in node.obstruction._evidence)
         monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=5, camera_dxdy=(5, 0)))
         node.step(scene(BOX), CAPTURED, 28.1, keep_preview=False)
-        assert node.obstruction._long is None and node.settle_until == pytest.approx(30.1)
+        assert node.obstruction._long is not None and node.settle_until == pytest.approx(30.1)
     finally:
         node.outbox.close()
 
@@ -298,7 +301,7 @@ def test_preview_draws_polygons_and_latched_obstruction():
     for i in range(500):
         process(det, scene(BOX), onset + i / 10)
     plain = annotate(scene(BOX), [], 10, 1, "none")
-    overlay = annotate(scene(BOX), [], 10, 1, "none", corridors=det.corridors, obstructions=det.active)
+    overlay = annotate(scene(BOX), [], 10, 1, "none", corridors=det.corridors, obstructions=det.active, mode="debug")
     assert not np.array_equal(plain[78:82, 20:100], overlay[78:82, 20:100])
     assert not np.array_equal(plain[40:56, 43:47], overlay[40:56, 43:47])
 

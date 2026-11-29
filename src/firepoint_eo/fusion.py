@@ -46,6 +46,38 @@ def _utm_epsg(lon: float, lat: float) -> int:
 def fuse(evidence: list[Evidence], sites: list[Site] | None = None, params: FusionParams = FusionParams()) -> list[InspectionCandidate]:
     if not evidence:
         return []
+    obstructions = [e for e in evidence if e.kind == EvidenceKind.ACCESS_OBSTRUCTION]
+    if obstructions:
+        candidates = fuse([e for e in evidence if e.kind != EvidenceKind.ACCESS_OBSTRUCTION], sites, params)
+        fire_candidates = list(candidates)
+        for event in sorted(obstructions, key=lambda e: e.evidence_id):
+            epsg = _utm_epsg(*event.centroid)
+            location = reproject(shape(event.geometry), 4326, epsg)
+            nearest = min(fire_candidates, key=lambda c: location.distance(reproject(shape(c.geometry), 4326, epsg)), default=None)
+            if nearest is not None and location.distance(reproject(shape(nearest.geometry), 4326, epsg)) <= event.position_uncertainty_m:
+                nearest.evidence = sorted([*nearest.evidence, event], key=lambda e: (e.observed_at, e.evidence_id))
+                nearest.sensors = sorted({*nearest.sensors, str(event.sensor)})
+                continue
+            candidates.append(
+                InspectionCandidate(
+                    candidate_id=stable_id(event.evidence_id),
+                    centroid=event.centroid,
+                    geometry=event.geometry,
+                    position_uncertainty_m=event.position_uncertainty_m,
+                    score=0.0,
+                    confidence=0.0,
+                    rank=0,
+                    sensors=[str(event.sensor)],
+                    first_observed=event.observed_at,
+                    last_observed=event.observed_at,
+                    evidence=[event],
+                    nearest_site=None,
+                    rationale=["access obstruction; no fire confidence"],
+                )
+            )
+        for rank, candidate in enumerate(candidates, 1):
+            candidate.rank = rank
+        return candidates
     lon0 = sum(e.centroid[0] for e in evidence) / len(evidence)
     lat0 = sum(e.centroid[1] for e in evidence) / len(evidence)
     epsg = _utm_epsg(lon0, lat0)

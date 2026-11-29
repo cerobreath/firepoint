@@ -3,6 +3,7 @@ source = "rtsp://127.0.0.1:8554/thermal"
 data_dir = "/var/lib/firepoint-edge"
 server = ""
 target_fps = 10
+preview_overlay = "alerts"
 http_port = 8090
 http_bind = "127.0.0.1"
 http_allowed_origin = ""

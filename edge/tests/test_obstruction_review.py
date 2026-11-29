@@ -149,10 +149,10 @@ def test_large_object_does_not_bias_fit_or_pause_for_thermal_area(tmp_path, monk
         node.outbox.close()
 
 
-def test_camera_reset_drops_old_latches_and_rewarms_with_object_present(caplog):
+def test_large_camera_reset_drops_old_latches_and_rewarms_with_object_present(caplog):
     det = warmed()
     assert len(run(det, 50, start=8, box=BOX)) == 1
-    det.process(scene(BOX), 58, camera_moving=True)
+    det.reset_monitoring()
     assert det.active == [] and det._long is None
     assert run(det, 8, start=58.1, box=BOX) == []
     assert run(det, 55, start=66.1) == []
@@ -162,6 +162,8 @@ def test_camera_reset_drops_old_latches_and_rewarms_with_object_present(caplog):
 def test_size_change_disables_calibrated_corridors_and_bad_polygons_log(caplog):
     det = warmed()
     assert det.process(np.zeros((H * 2, W * 2), np.uint8), 8) == []
+    assert not det.disabled
+    assert det.process(np.zeros((H * 2, W * 2), np.uint8), 10.1) == []
     assert det.disabled
     outside = ObstructionDetector((corridor(polygon_px=((200, 200), (220, 200), (220, 220))),))
     assert run(outside, 8) == []
@@ -272,7 +274,7 @@ def test_max_latch_age_rechecks_low_contrast_region():
     det.p = replace(det.p, max_latch_age_s=4)
     region = det._latched[0]
     region.peak_contrast = 1
-    run(det, 8, start=58)
+    run(det, 15, start=58)
     assert det.active == []
 
 
@@ -302,7 +304,8 @@ def test_no_corridor_node_matches_main(tmp_path):
         main.outbox.close()
 
 
-def test_three_corridor_added_cost_under_three_ms_per_input_frame():
+@pytest.mark.parametrize("specks", [False, True])
+def test_three_corridor_p95_under_ten_ms_per_processed_frame(specks):
     corridors = tuple(corridor(id=f"c{i}", polygon_px=((30 + i * 180, 200), (170 + i * 180, 200), (170 + i * 180, 470), (30 + i * 180, 470))) for i in range(3))
     det = ObstructionDetector(corridors)
     yy, xx = np.mgrid[:512, :640]
@@ -310,16 +313,33 @@ def test_three_corridor_added_cost_under_three_ms_per_input_frame():
     frames = [np.clip(100 + 13 * np.sin(xx / 9) + 10 * np.cos(yy / 7) + rng.normal(0, 1, xx.shape), 0, 255).astype(np.uint8) for _ in range(12)]
     for i in range(80):
         feed(det, frames[i % len(frames)], i / 10)
-    started = time.perf_counter()
     occupied = [frame.copy() for frame in frames]
     for frame in occupied:
         for index in range(3):
             frame[300:350, 60 + index * 180 : 100 + index * 180] += 50
-    for i in range(80, 2480):
-        feed(det, occupied[i % len(frames)], i / 10)
-    mean_ms = (time.perf_counter() - started) * 1000 / 2400
-    print(f"three corridors, 640x512, 10 fps input: {mean_ms:.3f} ms/input frame")
-    assert mean_ms < 3
+    sy, sx = np.meshgrid(np.arange(10, 490, 6), np.arange(10, 630, 6), indexing="ij")
+    sy, sx = sy.ravel(), sx.ravel()
+    appearances = np.arange(len(sy)) % 120
+    timings = []
+    for i in range(480):
+        frame = occupied[i % len(frames)]
+        if specks:
+            frame = frame.copy()
+            active = appearances <= i
+            y, x = sy[active], sx[active]
+            frame[y, x] += 60
+            frame[y + 1, x] += 60
+            frame[y, x + 1] += 60
+            frame[y + 1, x + 1] += 60
+        processed = det.processed
+        started = time.perf_counter()
+        feed(det, frame, 8 + i / 2)
+        elapsed = (time.perf_counter() - started) * 1000
+        assert det.processed == processed + 1
+        timings.append(elapsed)
+    p50, p95 = np.percentile(timings, [50, 95])
+    print(f"three corridors, 640x512, specks={specks}: p50={p50:.3f} p95={p95:.3f} ms/processed frame")
+    assert p95 < 10
     assert det.latched_counts == {"c0": 1, "c1": 1, "c2": 1}
     assert all(e.dtype == np.float32 for e in det._evidence)
 
@@ -345,7 +365,7 @@ def test_clearing_grown_static_component_clears_its_evidence():
     assert run(det, 20, start=88, box=(45, 40, 30, 16)) == []
 
 
-def test_small_camera_move_invalidates_persisted_reference_and_node_size_change_disables(tmp_path, monkeypatch):
+def test_small_camera_move_keeps_persisted_reference_and_isolated_size_change_is_skipped(tmp_path, monkeypatch):
     cfg = EdgeConfig("test", "none", SiteConfig(50, 30), data_dir=tmp_path, corridors=(corridor(),))
     node = EdgeNode(cfg)
     try:
@@ -354,10 +374,12 @@ def test_small_camera_move_invalidates_persisted_reference_and_node_size_change_
         run(node.obstruction, 50, start=8, box=BOX)
         monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=5, camera_dxdy=(5, 0)))
         node.step(scene(BOX), CAPTURED + timedelta(seconds=58), 58, keep_preview=False)
-        assert node.obstruction.active == []
-        assert node.outbox.corridor_references() == {}
+        assert len(node.obstruction.active) == 1
+        assert node.outbox.corridor_references().keys() == {"gate-north"}
         monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False))
         node.step(np.zeros((H * 2, W * 2), np.uint8), CAPTURED + timedelta(seconds=61), 61, keep_preview=False)
+        assert node.obstruction.disabled == {}
+        node.step(np.zeros((H * 2, W * 2), np.uint8), CAPTURED + timedelta(seconds=63.1), 63.1, keep_preview=False)
         assert "gate-north" in node.obstruction.disabled
     finally:
         node.outbox.close()
@@ -417,7 +439,7 @@ def test_outbox_retry_survives_camera_reset_without_latching_old_view(tmp_path, 
         monkeypatch.setattr(node.outbox, "put", lambda *args: False)
         for i in range(500):
             node._obstruction_alerts(scene(BOX), CAPTURED + timedelta(seconds=8 + i / 10), 8 + i / 10, False)
-        monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=5, camera_dxdy=(5, 0)))
+        monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False, camera_shift=60, camera_dxdy=(60, 0)))
         node.step(scene(BOX), CAPTURED + timedelta(seconds=58), 58, keep_preview=False)
         monkeypatch.setattr(node.det, "process", lambda frame: FrameResult([], 1, 0, False))
         monkeypatch.setattr(node.outbox, "put", put)

@@ -5,12 +5,15 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
+from .stability import estimate_motion
+
 
 @dataclass(frozen=True)
 class DetectorParams:
     ref_alpha: float = 0.02
     bg_alpha: float = 0.03
     bg_warmup: int = 15
+    scene_baseline_frames: int = 15
     z_static: float = 3.5
     tophat_k: int = 31
     tophat_z: float = 2.5
@@ -23,9 +26,7 @@ class DetectorParams:
     contain_frac: float = 0.6
     agc_jump: float = 0.2
     cam_shift_px: float = 3.0
-    cam_tile_support: float = (
-        0.6
-    )
+    cam_tile_support: float = 0.6
     merge_gap_px: int = 12
     proc_scale: float = 0.5
 
@@ -41,6 +42,7 @@ class Blob:
     mean_z: float
     motion_frac: float
     label: str
+    scene_baseline: bool = False
 
     @property
     def bbox(self) -> tuple[int, int, int, int]:
@@ -56,6 +58,8 @@ class FrameResult:
     stats: dict = field(default_factory=dict)
     camera_shift: float = 0.0
     camera_dxdy: tuple[float, float] = (0.0, 0.0)
+    camera_unstable: bool = False
+    camera_transform: np.ndarray | None = None
 
 
 class ThermalDetector:
@@ -69,8 +73,8 @@ class ThermalDetector:
         self._fg: np.ndarray | None = None
         self._last_gain: float | None = None
         self._agc_jump = False
-        self._win: np.ndarray | None = None
         self._frame_shape: tuple[int, int] | None = None
+        self._baseline: np.ndarray | None = None
         sc = params.proc_scale
         odd = lambda k: max(3, round(k * sc) | 1)
         self._k_open = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (odd(params.open_k), odd(params.open_k)))
@@ -82,14 +86,16 @@ class ThermalDetector:
         self._mu = self._var = None
         self._fg = None
         self._n = 0
+        self._baseline = None
 
     def reset(self) -> None:
         self._ref = self._mu = self._var = None
-        self._prev = self._fg = self._win = None
+        self._prev = self._fg = None
         self._last_gain = None
         self._agc_jump = False
         self._frame_shape = None
         self._n = 0
+        self._baseline = None
 
     def _compensate(self, f: np.ndarray) -> tuple[np.ndarray, float, float]:
         sub = cv2.GaussianBlur(f, (0, 0), 1.5)[::4, ::4]
@@ -118,17 +124,23 @@ class ThermalDetector:
         if sc != 1.0:
             frame = cv2.resize(frame, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
         cur = frame.astype(np.float32)
-        if self._win is None or self._win.shape != cur.shape:
-            self._win = cv2.createHanningWindow(cur.shape[::-1], cv2.CV_32F)
-            self._prev = None
         cam_shift = 0.0
         cam_dxdy = (0.0, 0.0)
+        motion = None
         if self._prev is not None:
-            (dx, dy), _resp = cv2.phaseCorrelate(self._prev, cur, self._win)
-            shift = float(np.hypot(dx, dy)) / sc
-            if shift > self.p.cam_shift_px and _global_shift_support(self._prev, cur, dx, dy) >= self.p.cam_tile_support:
-                cam_shift = shift
-                cam_dxdy = (dx / sc, dy / sc)
+            motion = estimate_motion(self._prev, cur, sc, self.p.cam_shift_px, self.p.cam_tile_support)
+            cam_shift = motion.displacement
+            if motion.transform is not None:
+                cam_dxdy = tuple(float(v) for v in motion.transform[:, 2])
+                if motion.unstable and cam_shift < 32:
+                    matrix = motion.transform.copy()
+                    matrix[:, 2] *= sc
+                    for name in ("_mu", "_var", "_baseline"):
+                        model = getattr(self, name)
+                        if model is not None:
+                            setattr(self, name, cv2.warpAffine(model, matrix, cur.shape[::-1], borderMode=cv2.BORDER_REPLICATE))
+                    if self._fg is not None:
+                        self._fg = cv2.warpAffine(self._fg.astype(np.uint8), matrix, cur.shape[::-1], flags=cv2.INTER_NEAREST).astype(bool)
         self._prev = cur
         comp, gain, offset = self._compensate(frame)
 
@@ -138,6 +150,10 @@ class ThermalDetector:
 
         tophat = cv2.morphologyEx(comp, cv2.MORPH_TOPHAT, self._k_top)
         static, z_scene, scene_regions = self._static_hotspots(comp, z_frame, tophat, mad)
+        if self._baseline is None:
+            self._baseline = np.zeros_like(comp)
+        if self._n < self.p.scene_baseline_frames:
+            self._baseline = np.maximum(self._baseline, np.where(static, z_scene, 0))
 
         if self._mu is None:
             self._mu, self._var = comp.copy(), np.full_like(comp, mad * mad)
@@ -171,6 +187,10 @@ class ThermalDetector:
                         float(zz.mean()),
                         mf,
                         "warm_moving" if mf > 0.3 else "hotspot",
+                        bool(
+                            np.mean(self._baseline[y : y + h, x : x + w][sel] > 0) > 0.7
+                            and np.median(zz) <= 1.25 * np.median(self._baseline[y : y + h, x : x + w][sel])
+                        ),
                     )
                 )
 
@@ -184,7 +204,14 @@ class ThermalDetector:
         self._n += 1
         self._fg = cv2.dilate(mask, self._k_close) > 0 if not shock else self._fg
         stats = {"median": med, "mad": mad, "fg_frac": float(mask.mean()), "scene_regions": scene_regions}
-        return FrameResult(blobs, gain, offset, bool(shock), stats, cam_shift, cam_dxdy)
+        stats["background_changed_fraction"] = float(np.mean(np.abs(d) > max(5.0, 2 * mad)))
+        if motion is not None:
+            stats.update(motion.stats)
+            motion.unstable |= stats["background_changed_fraction"] > 0.6 and stats["changed_fraction"] > 0.4 and stats["changed_tiles"] >= 0.5
+        self._last_unstable = motion.unstable if motion else False
+        return FrameResult(
+            blobs, gain, offset, bool(shock), stats, cam_shift, cam_dxdy, motion.unstable if motion else False, motion.transform if motion else None
+        )
 
     def _static_hotspots(self, comp: np.ndarray, z_frame: np.ndarray, tophat: np.ndarray, mad: float) -> tuple[np.ndarray, np.ndarray, int]:
         p = self.p
@@ -253,6 +280,7 @@ def merge_blobs(blobs: list[Blob], contain_frac: float, gap_px: int) -> list[Blo
                         (a.mean_z * a.area + b.mean_z * b.area) / max(area, 1),
                         mf,
                         "warm_moving" if mf > 0.3 else "hotspot",
+                        a.scene_baseline and b.scene_baseline,
                     )
                     del items[j]
                     changed = True
@@ -260,22 +288,3 @@ def merge_blobs(blobs: list[Blob], contain_frac: float, gap_px: int) -> list[Blo
             if changed:
                 break
     return items
-
-
-def _global_shift_support(prev: np.ndarray, cur: np.ndarray, dx: float, dy: float, grid: int = 4) -> float:
-    h, w = cur.shape
-    m = np.float32([[1, 0, dx], [0, 1, dy]])
-    moved = cv2.warpAffine(prev, m, (w, h), borderMode=cv2.BORDER_REPLICATE)
-    d0, d1 = np.abs(cur - prev), np.abs(cur - moved)
-    noise = 3.0 * float(np.median(d1)) + 1e-3
-    pad = int(np.ceil(max(abs(dx), abs(dy)))) + 1
-    better = 0
-    for i in range(grid):
-        for j in range(grid):
-            ys = slice(max(i * h // grid, pad), min((i + 1) * h // grid, h - pad))
-            xs = slice(max(j * w // grid, pad), min((j + 1) * w // grid, w - pad))
-            if ys.stop <= ys.start or xs.stop <= xs.start:
-                continue
-            a, b = float(d0[ys, xs].mean()), float(d1[ys, xs].mean())
-            better += a > noise and b < 0.7 * a
-    return better / (grid * grid)

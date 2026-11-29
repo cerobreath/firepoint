@@ -73,6 +73,8 @@ class Track:
     hist: deque[Observation] = field(default_factory=lambda: deque(maxlen=120))
     revived: int = 0
     parents: tuple[int, ...] = ()
+    scene_baseline: bool = False
+    motion_frac: float = 0.0
 
     @property
     def duration_s(self) -> float:
@@ -131,7 +133,20 @@ class Tracker:
                 continue
             tid = next(self._ids)
             parents = tuple(p.track_id for p in lost_this_frame if overlap_of_smaller(p.bbox, b.bbox) >= self.p.parent_overlap)
-            tr = Track(tid, b.bbox, b.label, t, t, peak_z=b.peak_z, peak_bbox=b.bbox, peak_t=t, labels={b.label: 1}, parents=parents)
+            tr = Track(
+                tid,
+                b.bbox,
+                b.label,
+                t,
+                t,
+                peak_z=b.peak_z,
+                peak_bbox=b.bbox,
+                peak_t=t,
+                labels={b.label: 1},
+                parents=parents,
+                scene_baseline=b.scene_baseline,
+                motion_frac=b.motion_frac,
+            )
             tr.hist = deque([Observation(t, b.mean_z, *centre(b.bbox), b.peak_z)], maxlen=self.p.history)
             self.tracks[tid] = tr
 
@@ -183,6 +198,8 @@ class Tracker:
 
     def _hit(self, tr: Track, b: Blob, t: float) -> None:
         tr.bbox, tr.last_t = b.bbox, t
+        tr.scene_baseline = b.scene_baseline
+        tr.motion_frac = b.motion_frac
         tr.hits += 1
         tr.age += 1
         tr.misses = 0

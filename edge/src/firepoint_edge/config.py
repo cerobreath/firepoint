@@ -49,8 +49,10 @@ class CorridorConfig:
         if not self.id or not self.name or not self.site_name:
             raise ConfigError("[corridor] id, name and site_name must be nonempty")
         points = self.polygon_px
-        if not isinstance(points, (tuple, list)) or len(points) < 3 or any(
-            not isinstance(p, (tuple, list)) or len(p) != 2 or any(type(v) is not int or v < 0 for v in p) for p in points
+        if (
+            not isinstance(points, (tuple, list))
+            or len(points) < 3
+            or any(not isinstance(p, (tuple, list)) or len(p) != 2 or any(type(v) is not int or v < 0 for v in p) for p in points)
         ):
             raise ConfigError("[corridor] polygon_px needs at least three nonnegative integer [x,y] points")
         area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(points, (*points[1:], points[0]), strict=True))
@@ -88,8 +90,7 @@ def _segments_intersect(a, b, c, d):
 
     ab_c, ab_d, cd_a, cd_b = cross(a, b, c), cross(a, b, d), cross(c, d, a), cross(c, d, b)
     return (ab_c * ab_d < 0 and cd_a * cd_b < 0) or any(
-        value == 0 and on_segment(p, q, r)
-        for value, p, q, r in ((ab_c, a, b, c), (ab_d, a, b, d), (cd_a, c, d, a), (cd_b, c, d, b))
+        value == 0 and on_segment(p, q, r) for value, p, q, r in ((ab_c, a, b, c), (ab_d, a, b, d), (cd_a, c, d, a), (cd_b, c, d, b))
     )
 
 
@@ -106,10 +107,28 @@ class ObstructionParams:
     removal_hold_s: float = 2.0
     max_latch_age_s: float = 300.0
     roi_padding_px: int = 64
+    reference_s: float = 3600.0
+    fit_recovery_s: float = 10.0
+    startup_window_s: float = 10.0
+    size_change_s: float = 2.0
 
     def __post_init__(self):
-        for key in ("long_term_s", "noise_k", "noise_floor", "decay_rate", "process_hz", "warmup_s", "max_gap_s",
-                    "max_gain_jump", "removal_hold_s", "max_latch_age_s"):
+        for key in (
+            "long_term_s",
+            "noise_k",
+            "noise_floor",
+            "decay_rate",
+            "process_hz",
+            "warmup_s",
+            "max_gap_s",
+            "max_gain_jump",
+            "removal_hold_s",
+            "max_latch_age_s",
+            "reference_s",
+            "fit_recovery_s",
+            "startup_window_s",
+            "size_change_s",
+        ):
             value = getattr(self, key)
             if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
                 raise ConfigError(f"[obstruction] {key} must be finite and positive")
@@ -168,6 +187,7 @@ class EdgeConfig:
     http_bind: str = "127.0.0.1"
     http_allowed_origin: str | None = None
     preview_url: str | None = None
+    preview_overlay: str = "alerts"
     loop_file: bool = False
     alert_cooldown_s: float = 60.0
     verify_s: float = 3.0
@@ -195,6 +215,8 @@ class EdgeConfig:
     obstruction: ObstructionParams = field(default_factory=ObstructionParams)
 
     def __post_init__(self):
+        if self.preview_overlay not in ("alerts", "debug"):
+            raise ConfigError('preview_overlay must be "alerts" or "debug"')
         if self.target_fps <= 0 or not self.target_fps < float("inf"):
             raise ConfigError("target_fps must be finite and > 0")
         if self.static_growth_ratio <= 1 or self.static_contrast_rise_ratio <= 1:
@@ -259,6 +281,7 @@ def load(path: Path) -> EdgeConfig:
         "http_bind",
         "http_allowed_origin",
         "preview_url",
+        "preview_overlay",
         "loop_file",
         "alert_cooldown_s",
         "verify_s",
@@ -302,6 +325,7 @@ def load(path: Path) -> EdgeConfig:
         http_bind=str(raw.get("http_bind", "127.0.0.1")),
         http_allowed_origin=raw.get("http_allowed_origin") or None,
         preview_url=raw.get("preview_url") or None,
+        preview_overlay=raw.get("preview_overlay", "alerts"),
         loop_file=bool(raw.get("loop_file", False)),
         alert_cooldown_s=float(raw.get("alert_cooldown_s", 60.0)),
         verify_s=float(raw.get("verify_s", 3.0)),

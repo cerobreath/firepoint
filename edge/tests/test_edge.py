@@ -1,5 +1,6 @@
 import json
 import threading
+from dataclasses import replace
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -112,7 +113,14 @@ def test_node_end_to_end_offline_then_sync(tmp_path):
 
     srv = ThreadingHTTPServer(("127.0.0.1", 0), Srv)
     port = srv.server_address[1]
-    cfg = EdgeConfig(device_id="t", source="none", site=SiteConfig(50.0, 30.0), data_dir=tmp_path, server=f"http://127.0.0.1:{port}")
+    cfg = EdgeConfig(
+        device_id="t",
+        source="none",
+        site=SiteConfig(50.0, 30.0),
+        data_dir=tmp_path,
+        server=f"http://127.0.0.1:{port}",
+        detector=DetectorParams(scene_baseline_frames=0),
+    )
     node = EdgeNode(cfg)
     node.syncer = Syncer(node.outbox, cfg.server, "t", interval_s=0.05, max_backoff_s=0.2, timeout_s=0.5)
     for i in range(12):
@@ -154,6 +162,7 @@ def test_body_and_feet_become_one_object():
 
 def _run_node(tmp_path, frames, **cfg_kw):
     cfg = EdgeConfig(device_id="t", source="none", site=SiteConfig(50.0, 30.0), data_dir=tmp_path, **cfg_kw)
+    cfg = replace(cfg, detector=replace(cfg.detector, scene_baseline_frames=0))
     node = EdgeNode(cfg)
     alerts = []
     for i, f in enumerate(frames):
@@ -210,7 +219,7 @@ def test_camera_motion_pauses_alerts_then_rebuilds_scene(tmp_path):
     node, alerts = _run_node(tmp_path, frames)
     assert node.camera_moves == 1
     times = [datetime.fromisoformat(a.observed_at) for a in alerts]
-    assert len(alerts) >= 2, "hotspot alerted before the pan and again in the new view"
+    assert len(alerts) >= 2, "startup baseline is disabled in this post-startup tracking fixture"
     assert all(a.attrs["verified"] != "moving" for a in alerts), "a pan must not create moving-object alerts"
     assert times == sorted(times)
 
@@ -503,6 +512,7 @@ def test_person_positions_from_before_a_camera_pan_do_not_suppress_new_hotspots(
             f = np.roll(f, 4 * (i - 44), axis=1)
         elif i >= 60:
             f = np.roll(f, 4 * 16, axis=1)
+        if i >= 100:
             f[220:260, 300:340] = 175
         frames.append(f)
     node, alerts = _run_node(tmp_path, frames)

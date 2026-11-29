@@ -25,6 +25,7 @@ from .heartbeat import HeartbeatSender
 from .live import FramePusher, PreviewFrame, preview_url
 from .locate import Locator, Placement
 from .obstruction import Obstruction, ObstructionDetector, annotate_obstructions
+from .overlay import OverlayItem, alert_items, draw_items
 from .pose import MavlinkPoseSource, PoseBuffer, PoseLog, load_pose_log
 from .store import Outbox
 from .sync import Syncer
@@ -136,14 +137,7 @@ def evidence_frame_jpeg(gray: np.ndarray, bbox: tuple[int, int, int, int], label
     if scale < 1.0:
         img = cv2.resize(img, (round(img.shape[1] * scale), round(img.shape[0] * scale)), interpolation=cv2.INTER_AREA)
     x, y, w, h = (round(v * scale) for v in bbox)
-    pad = 4
-    top_left = (max(0, x - pad), max(0, y - pad))
-    bottom_right = (min(img.shape[1] - 1, x + w + pad), min(img.shape[0] - 1, y + h + pad))
-    cv2.rectangle(img, top_left, bottom_right, (0, 0, 0), 4)
-    cv2.rectangle(img, top_left, bottom_right, EVIDENCE_BOX_BGR, 2)
-    text_y = top_left[1] - 8 if top_left[1] > 24 else bottom_right[1] + 20
-    cv2.putText(img, label, (top_left[0], text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 0, 0), 4, cv2.LINE_AA)
-    cv2.putText(img, label, (top_left[0], text_y), cv2.FONT_HERSHEY_SIMPLEX, 0.55, EVIDENCE_BOX_BGR, 1, cv2.LINE_AA)
+    draw_items(img, [OverlayItem((x, y, w, h), label)])
     while img.shape[1] >= EVIDENCE_FRAME_MIN_WIDTH:
         for quality in EVIDENCE_FRAME_QUALITIES:
             ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, quality])
@@ -217,6 +211,7 @@ def make_obstruction_evidence(event: Obstruction, cfg: EdgeConfig, frame_shape: 
             "frame_wh": [frame_shape[1], frame_shape[0]],
             "area_px": event.area_px,
             "persistence_s": round(event.persistence_s, 3),
+            "truncated": event.truncated,
             "first_seen": (t_utc - timedelta(seconds=event.detected_t - event.first_seen_t)).astimezone(UTC).isoformat(),
             "method": "dual-foreground (Porikli 2008)",
             "latched": True,
@@ -235,20 +230,29 @@ def annotate(
     banner: str | None = None,
     corridors: tuple = (),
     obstructions: list[Obstruction] | None = None,
+    mode: str = "alerts",
+    raised: set[int] | None = None,
+    pending: set[int] | None = None,
 ) -> np.ndarray:
     img = cv2.applyColorMap(frame, cv2.COLORMAP_INFERNO) if frame.ndim == 2 else frame.copy()
-    for tr in tracks:
-        x, y, w, h = tr.bbox
-        col = (0, 255, 0) if tr.confirmed else (0, 200, 255)
-        cv2.rectangle(img, (x, y), (x + w, y + h), col, 2)
-        cv2.putText(img, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}", (x, max(12, y - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
-    annotate_obstructions(img, corridors, obstructions or [])
-    cv2.putText(
-        img, f"{fps:4.1f} fps  {lat_ms:5.1f} ms  link:{link}  RELATIVE, not degC", (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA
-    )
+    if mode == "debug":
+        for tr in tracks:
+            x, y, w, h = tr.bbox
+            col = (0, 255, 0) if tr.confirmed else (0, 200, 255)
+            cv2.rectangle(img, (x, y), (x + w, y + h), col, 2)
+            cv2.putText(img, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}", (x, max(12, y - 4)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, col, 1, cv2.LINE_AA)
+        annotate_obstructions(img, corridors, obstructions or [])
+    elif not banner:
+        draw_items(img, alert_items(tracks, raised or set(), pending or set(), obstructions or []))
+    status_line = f"{fps:.0f} fps | {link}"
+    if mode == "debug":
+        status_line = f"{fps:4.1f} fps  {lat_ms:5.1f} ms  link:{link}  RELATIVE, not degC"
+    cv2.putText(img, status_line, (6, 16), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (255, 255, 255), 1, cv2.LINE_AA)
     if banner:
         cv2.rectangle(img, (0, img.shape[0] // 2 - 22), (img.shape[1], img.shape[0] // 2 + 12), (0, 0, 0), -1)
-        cv2.putText(img, banner, (12, img.shape[0] // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 220, 255), 2, cv2.LINE_AA)
+        text_width = cv2.getTextSize(banner, cv2.FONT_HERSHEY_SIMPLEX, 0.7, 2)[0][0]
+        font_scale = 0.7 * min(1.0, (img.shape[1] - 24) / max(1, text_width))
+        cv2.putText(img, banner, (12, img.shape[0] // 2), cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 220, 255), 2, cv2.LINE_AA)
     return img
 
 
@@ -309,9 +313,7 @@ class EdgeNode:
         self.trk = Tracker(cfg.tracker)
         (cfg.data_dir / "crops").mkdir(parents=True, exist_ok=True)
         self.outbox = Outbox(cfg.data_dir / "outbox.sqlite")
-        self.obstruction = (
-            ObstructionDetector(cfg.corridors, cfg.obstruction, cfg.ignore_zones, self.outbox.corridor_references()) if cfg.corridors else None
-        )
+        self.obstruction = ObstructionDetector(cfg.corridors, cfg.obstruction, cfg.ignore_zones, self.outbox.corridor_references()) if cfg.corridors else None
         self._obstruction_pending: dict[int, tuple[Evidence, str | None]] = {}
         self.syncer = Syncer(self.outbox, cfg.server, cfg.device_id, cfg.token)
         self.pusher = FramePusher(self.preview_frame, self.syncer.link)
@@ -347,6 +349,22 @@ class EdgeNode:
         self.growth_realerts: set[int] = set()
         self.settle_until = 0.0
         self.camera_moves = 0
+        self.camera_unstable = False
+        self.camera_unstable_frames = 0
+        self.camera_unstable_s = 0.0
+        self.camera_motion_stats: dict = {}
+        self._stability_t: float | None = None
+        self._camera_transform = np.eye(3)
+        self._view_reset_in_motion = False
+        self.monitoring_reset = self.outbox.monitoring_reset()
+        self._reset_note_pending = False
+        self._reset_note_retry_t = -math.inf
+        if self.obstruction is not None and self.monitoring_reset.get("requires_recommissioning"):
+            self.obstruction._use_commissioned = False
+        self.suppressed_baseline = 0
+        self._baseline_until: float | None = None
+        self.raised_track_ids: set[int] = set()
+        self.scene_baseline_ids: set[int] = set()
         self.camera_travel: tuple[float, float] | None = None
         drone = cfg.platform.kind == "drone"
         self.poses = PoseBuffer(max_gap_s=cfg.platform.max_pose_gap_s) if drone else None
@@ -420,26 +438,68 @@ class EdgeNode:
     def step(self, frame: np.ndarray, t_utc: datetime, t_mono: float, keep_preview: bool = True) -> list[Evidence]:
         t0 = time.perf_counter()
         self._frame_utc = t_utc
+        self._flush_reset_note(t_mono)
+        baseline_s = self.cfg.detector.scene_baseline_frames / self.cfg.target_fps
+        if self._baseline_until is None:
+            self._baseline_until = t_mono + baseline_s if baseline_s else -math.inf
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
         if self._frame_shape is not None and self._frame_shape != gray.shape:
+            if self.obstruction is not None and not self.obstruction.accept_shape(gray.shape, t_mono):
+                self._finish(gray, t0, keep_preview, "Unexpected frame size - frame skipped")
+                return []
             self.det.reset()
             self._reset_view()
-            if self.obstruction is not None:
-                self.obstruction.disable("frame size changed; recalibrate polygons")
-                self.outbox.invalidate_corridor_references()
             self.camera_travel = None
             self.settle_until = 0.0
+            self._baseline_until = t_mono + baseline_s if baseline_s else -math.inf
         self._frame_shape = gray.shape
+        if self.obstruction is not None:
+            self.obstruction.accept_shape(gray.shape, t_mono)
         res = self.det.process(gray)
-        if res.camera_shift > self.cfg.detector.cam_shift_px:
-            if t_mono >= self.settle_until:
+        was_unstable = self.camera_unstable
+        moving_camera = res.camera_unstable or res.camera_shift > self.cfg.detector.cam_shift_px
+        self.camera_motion_stats = res.stats
+        if moving_camera:
+            if baseline_s:
+                self._baseline_until = t_mono + self.cfg.settle_s + baseline_s
+            if not was_unstable:
                 self.camera_moves += 1
-                log.info("camera moved (%.1f px): alerts paused, scene model reset", res.camera_shift)
+                self._camera_transform = np.eye(3)
+                self._view_reset_in_motion = False
+                log.info("camera unstable (%.1f px): alerts paused", res.camera_shift)
             self.settle_until = t_mono + self.cfg.settle_s
             tx, ty = self.camera_travel or (0.0, 0.0)
             self.camera_travel = (tx + res.camera_dxdy[0], ty + res.camera_dxdy[1])
             self._shift_view(round(res.camera_dxdy[0]), round(res.camera_dxdy[1]))
+            transform = res.camera_transform
+            if transform is None and res.camera_shift > 0:
+                transform = np.float64([[1, 0, res.camera_dxdy[0]], [0, 1, res.camera_dxdy[1]]])
+            if transform is not None:
+                self._camera_transform = np.vstack([transform, [0, 0, 1]]) @ self._camera_transform
+            corners = np.float32([[[0, 0], [gray.shape[1], 0], [0, gray.shape[0]], [gray.shape[1], gray.shape[0]]]])
+            travel = np.linalg.norm(cv2.transform(corners, self._camera_transform[:2])[0] - corners[0], axis=1).max()
+            if (transform is None or travel > self.cfg.camera_reset_px) and not self._view_reset_in_motion:
+                self._view_reset_in_motion = True
+                self.monitoring_reset = {
+                    "count": self.monitoring_reset["count"] + 1,
+                    "at": t_utc.isoformat(),
+                    "requires_recommissioning": True,
+                    "note": "monitoring reset: camera view changed; verify corridor calibration",
+                }
+                if self.obstruction is not None:
+                    self.obstruction.reset_monitoring()
+                for evidence, _ in self._obstruction_pending.values():
+                    evidence.attrs["monitoring_reset"] = dict(self.monitoring_reset)
+                self._reset_note_pending = True
+                self._flush_reset_note(t_mono)
+            if self.obstruction is not None and transform is not None and not self._view_reset_in_motion:
+                self.obstruction.register(transform)
         paused = t_mono < self.settle_until
+        self.camera_unstable = paused
+        if self._stability_t is not None and was_unstable:
+            self.camera_unstable_s += max(0, t_mono - self._stability_t)
+        self._stability_t = t_mono
+        self.camera_unstable_frames += int(paused)
         if self.camera_travel is not None and not paused:
             self._settle_camera_move()
         blobs = [b for b in res.blobs if not any(_overlap(b.bbox, z) > 0.5 for z in self.cfg.ignore_zones)]
@@ -460,13 +520,14 @@ class EdgeNode:
                 self.occupancy.append(Occupancy(tr.bbox, t_mono, tr.hist[-1].peak_z))
         self.occupancy = [o for o in self.occupancy if t_mono - o.t <= self.cfg.provenance_s]
         if paused:
-            self.det.reset_background()
+            if self._view_reset_in_motion:
+                self.det.reset_background()
             if self.obstruction is not None:
-                self.obstruction.pause(camera_moving=True)
-                self.outbox.invalidate_corridor_references()
+                self.obstruction.pause()
             for state in self.static_alerts.values():
                 state.growth_since = None
-            self._finish(gray, t0, keep_preview, "CAMERA MOVING - alerts paused")
+            self.pending = {tid: (tr, t_mono) for tid, (tr, _) in self.pending.items()}
+            self._finish(gray, t0, keep_preview, "CAMERA UNSTABLE - alerts paused")
             return []
         self._rearm_strengthened(t_mono)
         self._rearm_growing_static(t_mono)
@@ -478,7 +539,9 @@ class EdgeNode:
                 continue
             if tr.last_t != t_mono:
                 continue
-            if tr.displacement() > self.cfg.static_px:
+            from_baseline = tr.scene_baseline or tr.first_t <= self._baseline_until
+            moving = tr.displacement() > self.cfg.static_px
+            if moving and (not from_baseline or tr.motion_frac > 0.3):
                 if self.mover_identities.get(tid):
                     del self.pending[tid]
                     self.suppressed_continuation += 1
@@ -495,6 +558,11 @@ class EdgeNode:
             if t_mono - since < self.cfg.verify_s:
                 continue
             del self.pending[tid]
+            if from_baseline and tid not in self.growth_realerts:
+                self.suppressed_baseline += 1
+                self.scene_baseline_ids.add(tid)
+                self.static_alerts.setdefault(tid, StaticAlert(tr.bbox[2] * tr.bbox[3], tr.peak_z, tr.hist[-1].mean_z))
+                continue
             trend = cooling_trend(tr, self.cfg.verify_s)
             if self._is_alerted_mover_standing_still(tr, trend):
                 self.suppressed_continuation += 1
@@ -512,6 +580,16 @@ class EdgeNode:
         self._finish(gray, t0, keep_preview, None)
         return out
 
+    def _flush_reset_note(self, t_mono: float) -> None:
+        if not self._reset_note_pending or t_mono < self._reset_note_retry_t:
+            return
+        try:
+            self.outbox.note_monitoring_reset(self.monitoring_reset)
+            self._reset_note_pending = False
+        except (sqlite3.Error, OSError):
+            self._reset_note_retry_t = t_mono + 5
+            log.exception("monitoring reset note retained for outbox retry")
+
     def _obstruction_alerts(self, gray: np.ndarray, t_utc: datetime, t_mono: float, paused: bool) -> list[Evidence]:
         if self.obstruction is None:
             return []
@@ -520,9 +598,11 @@ class EdgeNode:
             if event.event_id in self._obstruction_pending:
                 continue
             try:
-                label = f"access obstruction: {event.corridor.name} ({event.persistence_s:.1f}s)"
+                label = f"Obstruction {event.persistence_s:.0f} s"
                 crop = self._save_evidence_frame(gray, event.bbox, label, f"obstruction-{event.event_id}")
                 evidence = make_obstruction_evidence(event, self.cfg, gray.shape, t_utc, crop)
+                if self.monitoring_reset["count"]:
+                    evidence.attrs["monitoring_reset"] = dict(self.monitoring_reset)
                 self._obstruction_pending[event.event_id] = (evidence, crop)
             except OSError:
                 log.exception("obstruction image write failed; event %d retained for retry", event.event_id)
@@ -564,6 +644,9 @@ class EdgeNode:
                 banner,
                 self.cfg.corridors,
                 self.obstruction.active if self.obstruction is not None else [],
+                mode=self.cfg.preview_overlay,
+                raised=self.raised_track_ids,
+                pending={tid for tid, (tr, _) in self.pending.items() if tr.peak_z >= self.cfg.min_alert_z and not tr.scene_baseline},
             )
             ok, jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 70])
             if ok:
@@ -585,9 +668,10 @@ class EdgeNode:
         dx, dy = self.camera_travel
         self.camera_travel = None
         travel = math.hypot(dx, dy)
-        if travel > self.cfg.camera_reset_px:
+        if self._view_reset_in_motion or travel > self.cfg.camera_reset_px:
             log.info("camera settled %.0f px away: new view, tracks and alert regions reset", travel)
             self._reset_view()
+            self.det.reset_background()
             return
         log.info("camera settled %.0f px away: tracked identities and alert regions kept", travel)
 
@@ -602,6 +686,8 @@ class EdgeNode:
         self.grown_from.clear()
         self.regions.clear()
         self.occupancy.clear()
+        self.raised_track_ids.clear()
+        self.scene_baseline_ids.clear()
 
     def _shift_view(self, dx: int, dy: int) -> None:
         self.trk.shift(dx, dy)
@@ -668,6 +754,15 @@ class EdgeNode:
                     del self.static_alerts[tid]
                 state.growth_since = None
                 continue
+            if (
+                tid in self.scene_baseline_ids
+                and tid not in self.pending
+                and tid not in self.raised_track_ids
+                and tr.last_t == t_mono
+                and tr.motion_frac > 0.3
+                and tr.displacement() > self.cfg.static_px
+            ):
+                self.pending[tid] = (tr, t_mono)
             if state.rearmed:
                 continue
             area_grew = tr.bbox[2] * tr.bbox[3] >= state.area * self.cfg.static_growth_ratio
@@ -725,8 +820,11 @@ class EdgeNode:
             return []
         crop_path = self._save_crop(gray, tr)
         ev = make_evidence(tr, self.cfg, gray.shape, t_utc, crop_path, verified, placement)
+        if self.monitoring_reset["count"]:
+            ev.attrs["monitoring_reset"] = dict(self.monitoring_reset)
         if not self.outbox.put(ev.to_dict(), crop_path):
             return []
+        self.raised_track_ids.add(tr.track_id)
         if not moving:
             self.static_alerts.setdefault(tr.track_id, StaticAlert(tr.bbox[2] * tr.bbox[3], tr.peak_z, tr.hist[-1].mean_z if tr.hist else tr.peak_z))
         self.confirmed += 1
@@ -754,7 +852,8 @@ class EdgeNode:
         return similar_contrast
 
     def _save_crop(self, gray: np.ndarray, tr: Track) -> str | None:
-        return self._save_evidence_frame(gray, tr.bbox, f"#{tr.track_id} {tr.label} z{tr.peak_z:.1f}", str(tr.track_id))
+        kind = "Moving" if tr.label == "warm_moving" else "Hotspot"
+        return self._save_evidence_frame(gray, tr.bbox, f"{kind} {tr.peak_z:.1f} sigma", str(tr.track_id))
 
     def _save_evidence_frame(self, gray: np.ndarray, bbox: tuple[int, int, int, int], label: str, frame_id: str) -> str | None:
         jpg = evidence_frame_jpeg(gray, bbox, label)
@@ -789,6 +888,18 @@ class EdgeNode:
             "pending_verification": len(self.pending),
             "weak_watch": len(self.weak_watch),
             "camera_moves": self.camera_moves,
+            "camera_unstable": self.camera_unstable,
+            "camera_unstable_frames": self.camera_unstable_frames,
+            "camera_unstable_s": round(self.camera_unstable_s, 3),
+            "camera_motion": self.camera_motion_stats,
+            "monitoring_reset": dict(self.monitoring_reset),
+            "suppressed_scene_baseline": self.suppressed_baseline,
+            "obstruction_fit_failure_s": self.obstruction.fit_failure_s if self.obstruction is not None else 0,
+            "obstruction_fit_failure_total_s": self.obstruction.fit_failure_total_s if self.obstruction is not None else 0,
+            "obstruction_fit_recoveries": self.obstruction.fit_recoveries if self.obstruction is not None else 0,
+            "obstruction_input_fps": self.obstruction.input_fps if self.obstruction is not None else None,
+            "obstruction_undersampled": self.obstruction.undersampled if self.obstruction is not None else False,
+            "obstruction_odd_frames": self.obstruction.odd_frames if self.obstruction is not None else 0,
             "obstruction_latched": self.obstruction.latched_counts if self.obstruction is not None else {},
             "obstruction_disabled": dict(self.obstruction.disabled) if self.obstruction is not None else {},
             "active_tracks": len(self.trk.tracks),
@@ -873,6 +984,17 @@ class EdgeNode:
             f"firepoint_edge_latency_ms_p95 {s['latency_ms_p95'] or 0}",
             f"firepoint_edge_frames_total {s['frames']}",
             f"firepoint_edge_alerts_total {s['alerts']}",
+            f"firepoint_edge_camera_unstable {int(s['camera_unstable'])}",
+            f"firepoint_edge_camera_unstable_periods_total {s['camera_moves']}",
+            f"firepoint_edge_camera_unstable_frames_total {s['camera_unstable_frames']}",
+            f"firepoint_edge_camera_unstable_seconds_total {s['camera_unstable_s']}",
+            f"firepoint_edge_monitoring_resets_total {s['monitoring_reset']['count']}",
+            f"firepoint_edge_obstruction_fit_failure_seconds {s['obstruction_fit_failure_s']}",
+            f"firepoint_edge_obstruction_fit_failure_seconds_total {s['obstruction_fit_failure_total_s']}",
+            f"firepoint_edge_obstruction_fit_recoveries_total {s['obstruction_fit_recoveries']}",
+            f"firepoint_edge_obstruction_input_fps {s['obstruction_input_fps'] or 0}",
+            f"firepoint_edge_obstruction_undersampled {int(s['obstruction_undersampled'])}",
+            f"firepoint_edge_obstruction_odd_frames_total {s['obstruction_odd_frames']}",
             f"firepoint_edge_queue_pending {q['pending']}",
             f"firepoint_edge_queue_dead_letter {q['dead_letter']}",
             f"firepoint_edge_queue_total {q['total']}",
@@ -884,7 +1006,7 @@ class EdgeNode:
             f"firepoint_edge_live_push_errors_total {s['live']['errors']}",
         ]
         lines += [f'firepoint_edge_placements_total{{source="{k}"}} {v}' for k, v in s["placements"].items()]
-        lines += [f'firepoint_edge_obstruction_latched{{corridor_id={json.dumps(k)}}} {v}' for k, v in s["obstruction_latched"].items()]
+        lines += [f"firepoint_edge_obstruction_latched{{corridor_id={json.dumps(k)}}} {v}" for k, v in s["obstruction_latched"].items()]
         if s["pose"] is not None:
             age = s["pose"]["latest_age_s"]
             lines.append(f"firepoint_edge_pose_age_seconds {age if age is not None else 'NaN'}")
