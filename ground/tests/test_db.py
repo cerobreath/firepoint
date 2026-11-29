@@ -410,7 +410,7 @@ def test_fusion_keeps_the_operator_passability(dsn):
             await service.set_passability(pool, key, "not_passable", None, revision, "ivan")
             await store(pool, access_obstruction(datetime.now(UTC) - timedelta(minutes=1)))
             await refuse(pool, 30, FusionParams())
-            return key, await pool.fetchrow("SELECT candidate_key::text AS key, passability FROM candidates WHERE active")
+            return key, await pool.fetchrow("SELECT candidate_key::text AS key, passability FROM candidates WHERE active AND candidate_key = $1::uuid", key)
         finally:
             await pool.close()
 
